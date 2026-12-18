@@ -1,0 +1,254 @@
+# inference
+
+A local lab for running AI agents on Kubernetes with
+[kagent](https://kagent.dev) and [Agent Substrate](https://github.com/kagent-dev/substrate),
+on minikube, driven by [Tilt](https://tilt.dev). It is meant as a base to
+experiment on: change an agent, a trigger or the platform values, save, and
+Tilt applies it.
+
+```mermaid
+flowchart LR
+  subgraph inputs
+    ev[Kubernetes Events]
+    wh[Webhooks / Alertmanager]
+    cli[make invoke / kagent CLI / UI]
+  end
+  subgraph minikube ["minikube (Kubernetes 1.37)"]
+    br[trigger-bridge<br/>kagent-triggers]
+    subgraph kagent ["kagent 1.0.2 (namespace kagent)"]
+      ctl[kagent-controller<br/>A2A gateway :8083]
+      ui[kagent-ui :8080]
+      tools[kagent-tool-server<br/>MCP]
+      pg[(PostgreSQL)]
+    end
+    subgraph substrate ["Agent Substrate 1.0.0 (ate-system)"]
+      api[ate-api / router]
+      wk[gVisor worker pods<br/>one actor per Session]
+    end
+    jg[Jaeger<br/>observability]
+  end
+  ev --> br
+  wh --> br
+  br -- A2A SendMessage --> ctl
+  cli -- A2A --> ctl
+  ui --> ctl
+  ctl --> api --> wk
+  wk -- MCP --> tools
+  wk -- model API --> llm[(OpenAI / Anthropic / ...)]
+  ctl -. OTLP .-> jg
+  wk -. OTLP .-> jg
+```
+
+**How the pieces fit.** kagent decides *what* an agent does: Agents, their
+templates, models and MCP tools are CRDs (`api.kagent.dev/v1alpha3`). Agent
+Substrate decides *where* it runs: each conversation (Session) is an actor in
+a gVisor sandbox on a worker pod, suspended to a snapshot when idle and resumed
+on the next message. kagent 1.0 installs and drives Substrate itself.
+
+## Prerequisites
+
+| Tool | Version | Notes |
+|---|---|---|
+| Docker | any recent | minikube's `docker` driver. Give Docker Desktop at least 12 GB of memory. |
+| [minikube](https://minikube.sigs.k8s.io/docs/start/) | 1.39+ | first release with Kubernetes 1.37 |
+| kubectl | 1.37+ | |
+| [Helm](https://helm.sh/docs/intro/install/) | 3.x | the kagent CLI shells out to it |
+| [Tilt](https://docs.tilt.dev/install.html) | 0.33+ | written against 0.38 |
+| kagent CLI | **1.0.2** | `curl -sL https://kagent.dev/install \| bash -s -- --version v1.0.2` |
+| jq, curl | | used by the scripts |
+| Go | 1.27 | only to run the trigger-bridge tests; the image builds in Docker |
+
+`make preflight` checks them. Why Kubernetes 1.37: Substrate issues workload
+identities with the `PodCertificateRequest` and `ClusterTrustBundle` APIs, which
+are served at `certificates.k8s.io/v1` from 1.37 on. `hack/cluster-up.sh`
+refuses to continue if they are missing.
+
+On Linux hosts, raise the inotify limits if you have not already
+(`cluster-up.sh` warns when they are low):
+
+```bash
+sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=1048576
+```
+
+## Model API keys
+
+Keys live only in `.env`, which is gitignored, and in Kubernetes Secrets in
+the cluster. Nothing in the repo holds a key.
+
+```bash
+make env          # copies .env.example to .env
+$EDITOR .env      # set MODEL_PROVIDER and its key, e.g. OPENAI_API_KEY=...
+```
+
+- `MODEL_PROVIDER` (OpenAI, Anthropic, AzureOpenAI, Gemini or Ollama) picks the
+  provider of the `default-model-config` ModelConfig that every example agent
+  uses. `kagent install` reads the matching key from the environment and stores
+  it in a Secret (for example `kagent-openai`).
+- Any other key you set (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) is written to its
+  own Secret too, read from stdin rather than the command line, so you can add
+  a second ModelConfig. See [`agents/models/anthropic.yaml`](agents/models/anthropic.yaml).
+- Ollama needs no key.
+
+## Bring it up
+
+```bash
+make up
+```
+
+That starts minikube (profile `inference`, Kubernetes 1.37, 6 CPUs, 12 GB, all
+overridable in `.env`) and runs `tilt up`. Open the Tilt UI at
+<http://localhost:10350> and watch the resources come up in order:
+
+| Resource | What it does | Local URL |
+|---|---|---|
+| `cluster` | checks the node: proxy ARP for gVisor networking, the 1.37 certificate APIs | |
+| `kagent` | `kagent install`: kagent, Agent Substrate, PostgreSQL, CA/JWT pools, the `kagent-default` WorkerPool and Harnesses | |
+| `kagent-ui` | port-forward to the kagent UI | <http://localhost:8082> |
+| `kagent-api` | port-forward to the controller: A2A gateway and gRPC API | <http://localhost:8083> |
+| `jaeger` | OTLP endpoint and trace UI | <http://localhost:16686> |
+| `agents`, `agents-ready` | applies `agents/` and waits until every Agent is Ready | |
+| `trigger-bridge` | Events and webhooks in, agent runs out | <http://localhost:8090/webhooks> |
+| `flaky-api` | crash-looping demo app (starts only when you trigger it) | |
+| `try-hello`, `try-webhook`, `try-alert` | one-click examples | |
+
+The first `kagent` step pulls the Substrate, kagent, PostgreSQL and object
+store images and installs six Helm releases, so give it several minutes. Saving any file under `platform/kagent/`
+re-runs it as a `helm upgrade`.
+
+## Try it
+
+```bash
+make invoke                                     # hello agent, default prompt
+make invoke AGENT=k8s-triage PROMPT="What is running in kube-system?"
+make demo-crash                                 # deploy a crash-looping Pod ...
+                                                # ... the bridge sends it to k8s-triage
+make demo-alert                                 # Alertmanager payload -> incident-report (JSON answer)
+curl -d 'What is Agent Substrate?' 'localhost:8090/webhooks/ask?wait=true'
+```
+
+`make invoke` is `hack/invoke.sh`, a plain `curl` to kagent's A2A endpoint, so
+it doubles as the reference for calling an agent from anything else:
+
+```bash
+curl -s localhost:8083/agents/kagent/hello \
+  -H 'Content-Type: application/json' -H 'X-User-Id: admin@kagent.dev' \
+  -d '{"jsonrpc":"2.0","id":"1","method":"SendMessage",
+       "params":{"message":{"messageId":"1","role":"ROLE_USER","parts":[{"text":"hi"}]}}}'
+```
+
+### The example agents
+
+| Agent | Shows | Triggered by |
+|---|---|---|
+| [`hello`](agents/hello/agent.yaml) | the minimum: an AgentTemplate, an Agent and a Harness reference | `make invoke`, the `ask` webhook |
+| [`k8s-triage`](agents/k8s-triage/agent.yaml) | MCP tools from the bundled tool server; read-only tools run freely, `k8s_rollout` and `k8s_scale` wait for your approval in the UI | crash-looping or unhealthy Pods in `demo` |
+| [`incident-report`](agents/incident-report/agent.yaml) | a sub-agent (it calls `k8s-triage` as a tool) and `outputSchema`, so its answer is JSON you can parse | the `alert` webhook |
+
+The approval step is the interesting part of `make demo-crash`: the triage run
+starts unattended from a Kubernetes Event, investigates with read-only tools,
+and if it decides a rollout restart is the fix, it pauses in the kagent UI until
+you approve it.
+
+### Triggers
+
+See [triggers/README.md](triggers/README.md). In short: the bridge watches
+Events and serves webhooks, both configured in
+[`triggers/bridge/deploy/rules.yaml`](triggers/bridge/deploy/rules.yaml), and
+calls the A2A endpoint with a `messageId` derived from the input so a retry
+never starts a second run.
+
+## Look inside a run
+
+| Where | What you see |
+|---|---|
+| kagent UI, <http://localhost:8082> | agents, every Session (including the ones triggers start), messages, tool calls, pending approvals |
+| `kagent agent session list` / `kagent agent session get <id>` | the same from the CLI (`make sessions`) |
+| Jaeger, <http://localhost:16686> | traces from the kagent controller (A2A gateway, sessions) and from each agent runtime: `chat` and `execute_tool` spans with GenAI attributes. `captureContent` is on, so prompts and model output are recorded on the spans. |
+| `kubectl -n kagent get agents,agenttemplates,harnesses,modelconfigs,remotemcpservers` | agent readiness, revisions and warnings in `.status` |
+| `kubectl -n kagent get workerpools` and `kubectl -n ate-system get pods` | Substrate's worker pool and control plane |
+| `hack/ate.sh get actors -a kagent` | Substrate's view: one actor per Session, its state (running or suspended) and snapshot. Needs the [`kubectl-ate`](https://github.com/kagent-dev/substrate) plugin v1.0.0. |
+| `kubectl -n kagent-triggers logs deploy/trigger-bridge` | which rule matched, which agent it called, the Session's contextId |
+
+Tracing is configured in [`platform/kagent/values.yaml`](platform/kagent/values.yaml)
+under `config.telemetry` (controller) and `config.runtimeDefaults.telemetry`
+(agent runtimes). Point both at another OTLP endpoint (an OpenTelemetry
+Collector, Tempo, Honeycomb) to send traces elsewhere; kagent adds the sandbox
+egress grant for the endpoint itself. Use full DNS names: Substrate's egress
+policy refuses short ones from inside a sandbox.
+
+## Tear down
+
+```bash
+make down        # tilt down: removes agents, bridge, Jaeger, demo (kagent stays)
+make uninstall   # kagent uninstall --delete-worker-pools
+make stop        # stop minikube, keep its state
+make nuke        # delete the minikube profile
+```
+
+## What does not run on minikube
+
+- **micro-VM sandboxes.** Substrate's `microvm` sandbox class needs `/dev/kvm`
+  on the node. minikube's docker driver does not pass it through, so only the
+  gVisor class is used (it is kagent's default, `gvisor-default`).
+- **khook.** kagent's own event trigger still targets the kagent 0.x API; see
+  [triggers/README.md](triggers/README.md#why-not-khook-yet). The trigger
+  bridge does the same job in the meantime.
+- **A Substrate trace UI.** Substrate has none of its own; its traces go to
+  whatever OTLP backend you configure, which here is Jaeger.
+- **Durable state.** PostgreSQL is the CLI's bundled development instance
+  (no pgvector, no backups) and Jaeger keeps traces in memory. `make nuke`
+  loses everything.
+
+## Where to experiment next
+
+- **Your own agent:** copy `agents/hello/`, change the system prompt, add it to
+  `agents/kustomization.yaml` and to the `objects` list of the `agents`
+  resource in the `Tiltfile`.
+- **Your own tools:** run an MCP server in the cluster, register it with a
+  `RemoteMCPServer`, and bind it in an AgentTemplate's `tools`. A Tilt
+  `docker_build` with live update makes the inner loop fast.
+- **Other harnesses:** the install also creates `codex-default` and
+  `claude-default` Harnesses. Point an Agent's `harnessRef` at one to run the
+  same template on a different runtime (each needs a model its runtime
+  supports).
+- **Model comparison:** apply `agents/models/anthropic.yaml` and switch a
+  template's `modelConfig`.
+- **Egress control:** `EgressPolicy` objects grant a runtime extra network
+  access; the default only allows the model and tool hosts kagent infers.
+- **Suspend and resume:** leave a Session idle, watch its actor suspend with
+  `hack/ate.sh get actors -a kagent`, then send it another message.
+- **Alerting loop:** install kube-prometheus-stack and add an Alertmanager
+  `webhook_config` pointing at `http://trigger-bridge.kagent-triggers.svc:8080/webhooks/alert`.
+- **GitOps:** everything except the install is plain manifests or kustomize.
+  `kagent install --dry-run` writes the exact Helm commands and values, a
+  starting point for managing the install from Argo CD or Flux instead.
+
+## Repo layout
+
+```
+Tiltfile                     dev loop: cluster check, install, agents, bridge, demo
+Makefile                     shortcuts; `make help`
+.env.example                 model keys and overrides (copy to .env, gitignored)
+hack/                        cluster-up/down, kagent install/uninstall, invoke, port-forward, ate
+platform/kagent/             kagent CLI config (pinned versions) and chart values
+platform/observability/      Jaeger all-in-one
+agents/                      example AgentTemplates and Agents (kustomize)
+triggers/bridge/             Go service: Kubernetes Events and webhooks -> A2A
+demo/                        crash-looping app and a sample Alertmanager payload
+```
+
+## Troubleshooting
+
+- **`kagent` fails at the Substrate step with `context deadline exceeded`.**
+  The `kagent` namespace needs the `ate.dev/api-access=true` label; the CLI sets
+  it. Check with `kubectl get ns kagent --show-labels`, then re-run the `kagent`
+  resource in Tilt.
+- **An Agent stays not Ready.** `kubectl -n kagent describe agent <name>`: the
+  conditions name the unresolved reference (model config, harness, tool server).
+- **A tool or model call returns 403 from inside a run.** That is Substrate's
+  egress policy. Use a full DNS name (`svc.namespace.svc.cluster.local`) or add
+  an `EgressPolicy`.
+- **Runs hang with no answer.** Set `timeout` (and optionally `maxTokens`) on the
+  ModelConfig; kagent does not bound a turn by default.
+- **Port-forwards drop.** Tilt restarts them; `hack/port-forward.sh` retries in
+  a loop if a pod restarts underneath.

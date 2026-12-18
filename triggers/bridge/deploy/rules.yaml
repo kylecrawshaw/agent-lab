@@ -1,0 +1,71 @@
+# trigger-bridge rules: what fires which Agent, and with what prompt.
+#
+# Prompts are Go text/templates. Event rules see .Type .Reason .Note .Kind
+# .Namespace .Name .FieldPath .Count .Reporter .Time .Rule. Webhook rules see
+# .Body (the JSON body, decoded), .Raw (the body as text), .Query and .Rule.
+#
+# Tilt turns this file into a ConfigMap and restarts the bridge when it changes.
+gatewayURL: http://kagent-controller.kagent.svc.cluster.local:8083
+userID: admin@kagent.dev
+requestTimeout: 30s
+maxInFlight: 4
+
+events:
+  # A Pod in the demo namespace is crash-looping. Try it with `make demo-crash`.
+  - name: crashloop-triage
+    agent: kagent/k8s-triage
+    cooldown: 15m
+    match:
+      types: [Warning]
+      reasons: [BackOff]
+      kinds: [Pod]
+      namespaces: [demo]
+    prompt: |
+      Kubernetes reported "{{ .Reason }}" for {{ .Kind }} {{ .Namespace }}/{{ .Name }}
+      at {{ .Time }}{{ if .Count }} ({{ .Count }} times so far){{ end }}:
+      {{ .Note }}
+
+      Find out why it keeps restarting and propose a fix.
+
+  # Readiness or liveness probes failing in the demo namespace.
+  - name: probe-failure
+    agent: kagent/k8s-triage
+    cooldown: 15m
+    match:
+      types: [Warning]
+      reasons: [Unhealthy]
+      kinds: [Pod]
+      namespaces: [demo]
+    prompt: |
+      A probe is failing for {{ .Kind }} {{ .Namespace }}/{{ .Name }}: {{ .Note }}
+      Work out whether the probe or the application is wrong.
+
+webhooks:
+  # Plain question in, answer out:
+  #   curl -d 'What is Agent Substrate?' 'localhost:8090/webhooks/ask?wait=true'
+  - name: ask
+    agent: kagent/hello
+    prompt: "{{ .Raw }}"
+
+  # Alertmanager-compatible receiver. Point an Alertmanager webhook_config at
+  # http://trigger-bridge.kagent-triggers.svc:8080/webhooks/alert, or replay
+  # demo/alert.json with `make demo-alert`.
+  - name: alert
+    agent: kagent/incident-report
+    prompt: |
+      {{- with .Body }}
+      Alertmanager sent {{ len .alerts }} alert(s), status {{ .status }}.
+      {{- range .alerts }}
+
+      - {{ .labels.alertname }}{{ with .labels.severity }} ({{ . }}){{ end }}, {{ .status }}
+        {{- with .labels.namespace }} namespace={{ . }}{{ end }}
+        {{- with .labels.pod }} pod={{ . }}{{ end }}
+        {{- with .labels.deployment }} deployment={{ . }}{{ end }}
+        {{- with .annotations.summary }}
+        {{ . }}{{ end }}
+        {{- with .annotations.description }}
+        {{ . }}{{ end }}
+      {{- end }}
+      {{- else }}
+      {{ .Raw }}
+      {{- end }}

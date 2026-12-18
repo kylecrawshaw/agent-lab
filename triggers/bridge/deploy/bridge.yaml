@@ -1,0 +1,98 @@
+# trigger-bridge: Kubernetes Events and webhooks in, kagent A2A calls out.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kagent-triggers
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: trigger-bridge
+  namespace: kagent-triggers
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: trigger-bridge
+rules:
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: trigger-bridge
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: trigger-bridge
+subjects:
+  - kind: ServiceAccount
+    name: trigger-bridge
+    namespace: kagent-triggers
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trigger-bridge
+  namespace: kagent-triggers
+  labels:
+    app.kubernetes.io/name: trigger-bridge
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: trigger-bridge
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: trigger-bridge
+    spec:
+      serviceAccountName: trigger-bridge
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bridge
+          image: trigger-bridge
+          args: ["--config=/etc/trigger-bridge/rules.yaml"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: rules
+              mountPath: /etc/trigger-bridge
+      volumes:
+        - name: rules
+          configMap:
+            name: trigger-bridge-rules
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trigger-bridge
+  namespace: kagent-triggers
+spec:
+  selector:
+    app.kubernetes.io/name: trigger-bridge
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

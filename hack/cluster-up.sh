@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Create (or start) the minikube cluster that kagent and Agent Substrate run on.
+#
+# Agent Substrate needs Kubernetes 1.37: it issues workload identities with the
+# PodCertificateRequest and ClusterTrustBundle APIs, which are served at
+# certificates.k8s.io/v1 from 1.37 on.
+set -euo pipefail
+source "$(dirname "$0")/lib.sh"
+need minikube kubectl
+
+if [[ "$(uname -s)" == "Linux" ]]; then
+  # Substrate's own kind setup raises these; small defaults break kubelet and
+  # sandbox file watches once a few agents are running.
+  instances="$(sysctl -n fs.inotify.max_user_instances 2>/dev/null || echo 0)"
+  if ((instances < 512)); then
+    warn "fs.inotify.max_user_instances is ${instances}. If pods fail with 'too many open files', run:"
+    warn "  sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=1048576"
+  fi
+fi
+
+status="$(minikube status -p "${MINIKUBE_PROFILE}" --format '{{.APIServer}}' 2>/dev/null || true)"
+if [[ "${status}" == *Running* ]]; then
+  log "minikube profile '${MINIKUBE_PROFILE}' is already running"
+else
+  log "starting minikube profile '${MINIKUBE_PROFILE}' (Kubernetes ${K8S_VERSION}, ${MINIKUBE_CPUS} CPUs, ${MINIKUBE_MEMORY})"
+  args=(
+    --profile "${MINIKUBE_PROFILE}"
+    --driver "${MINIKUBE_DRIVER}"
+    --kubernetes-version "${K8S_VERSION}"
+    --container-runtime containerd
+    --cpus "${MINIKUBE_CPUS}"
+    --memory "${MINIKUBE_MEMORY}"
+    --disk-size "${MINIKUBE_DISK}"
+    # Pull Substrate's images in parallel instead of one at a time.
+    --extra-config kubelet.serialize-image-pulls=false
+    --extra-config kubelet.max-parallel-image-pulls=4
+  )
+  # MINIKUBE_START_ARGS adds flags, for example "--gpus all" or "--driver=qemu".
+  read -r -a extra <<<"${MINIKUBE_START_ARGS:-}"
+  minikube start "${args[@]}" ${extra[@]+"${extra[@]}"}
+fi
+
+# gVisor sandboxes reach each other through the node with proxy ARP/NDP.
+# Substrate's kind script sets the same sysctls; they reset when the node
+# restarts, so set them on every run.
+log "enabling proxy ARP/NDP on the minikube node"
+minikube -p "${MINIKUBE_PROFILE}" ssh -- sudo sysctl -q -w net.ipv4.conf.all.proxy_arp=1
+minikube -p "${MINIKUBE_PROFILE}" ssh -- sudo sysctl -q -e -w net.ipv6.conf.all.proxy_ndp=1 || true
+
+log "checking the certificate APIs Agent Substrate needs"
+apis="$(kc api-resources --api-group=certificates.k8s.io -o name)"
+for want in podcertificaterequests.certificates.k8s.io clustertrustbundles.certificates.k8s.io; do
+  grep -qx "${want}" <<<"${apis}" || die "${want} is not served. Agent Substrate needs Kubernetes 1.37+ (K8S_VERSION=${K8S_VERSION})."
+done
+
+log "cluster ready: kubectl context '${KUBE_CONTEXT}'"

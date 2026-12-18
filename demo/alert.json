@@ -1,0 +1,22 @@
+{
+  "version": "4",
+  "status": "firing",
+  "receiver": "kagent",
+  "groupKey": "{}:{alertname=\"KubePodCrashLooping\"}",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "KubePodCrashLooping",
+        "severity": "warning",
+        "namespace": "demo",
+        "pod": "flaky-api"
+      },
+      "annotations": {
+        "summary": "Pod demo/flaky-api is crash looping.",
+        "description": "Pod demo/flaky-api has restarted several times in the last 10 minutes."
+      },
+      "startsAt": "2026-12-18T12:00:00Z"
+    }
+  ]
+}
