@@ -1,0 +1,10 @@
+# Local secrets and overrides. Never commit these.
+.env
+.env.*
+!.env.example
+
+# Tilt / tooling
+tilt_modules/
+.tiltbuild/
+/triggers/bridge/trigger-bridge
+*.log
