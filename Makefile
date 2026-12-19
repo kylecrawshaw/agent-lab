@@ -34,7 +34,7 @@ up: env cluster ## Start everything with Tilt (UI at http://localhost:10350)
 	hack/tilt.sh up
 
 .PHONY: down
-down: ## Remove what Tilt deployed (agents, bridge, Jaeger, demo); kagent stays
+down: ## Remove what Tilt deployed (agents, bridge, Grafana, demo); kagent stays
 	hack/tilt.sh down
 
 .PHONY: uninstall

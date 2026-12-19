@@ -36,7 +36,7 @@ cilium-debug-agent:
 config:
   # OpenTelemetry traces from the kagent controller (A2A gateway, sessions,
   # Substrate calls) to Alloy in platform/observability, which forwards them
-  # to Tempo (in the Grafana stack) and to Jaeger.
+  # to Tempo (in the Grafana stack).
   telemetry:
     traces:
       endpoint: http://alloy.observability.svc.cluster.local:4317

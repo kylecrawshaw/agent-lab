@@ -8,11 +8,6 @@
 # It also reads the lab's logs, metrics and traces through Grafana's MCP
 # server (the grafana RemoteMCPServer at the end, platform/observability). The
 # system prompt says what is in each store and how to query it.
-#
-# A sandbox can only reach the model and the tool servers kagent infers. The
-# EgressPolicy below adds Jaeger's query API, and the Agent opts in to it with
-# egressPolicyRefs. Copy that pair to let an agent reach any other HTTP(S)
-# service.
 apiVersion: api.kagent.dev/v1alpha3
 kind: AgentTemplate
 metadata:
@@ -76,10 +71,6 @@ spec:
     generate_deeplink makes a Grafana link for a query. Include one when a
     person would want to look for themselves; Grafana is at http://localhost:3000.
 
-    Jaeger holds the same traces. Its query API is plain HTTP at
-    http://jaeger.observability.svc.cluster.local:16686 under /api/v3
-    (/api/v3/services). Prefer the Tempo tools; use Jaeger only if asked.
-    Always use that full hostname: the sandbox refuses short names and IPs.
 
     Reply in this shape:
     Cause: <one sentence>
@@ -140,19 +131,6 @@ spec:
       name: k8s-triage
   harnessRef:
     name: kagent-default
-  egressPolicyRefs:
-    - name: jaeger-query
----
-# Extra network access for sandboxes in this namespace. It applies only to
-# Agents that list it in egressPolicyRefs. The origin must be the full DNS
-# name; Substrate refuses short ones from inside a sandbox.
-apiVersion: api.kagent.dev/v1alpha3
-kind: EgressPolicy
-metadata:
-  name: jaeger-query
-spec:
-  destinations:
-    - origin: http://jaeger.observability.svc.cluster.local:16686
 ---
 # Grafana's MCP server (platform/observability/mcp-grafana.yaml): logs, metrics
 # and traces through Grafana's Loki, Prometheus and Tempo datasources. kagent

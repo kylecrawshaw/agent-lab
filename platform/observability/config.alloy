@@ -2,7 +2,7 @@
 //   logs     every container's output and the cluster's Events  -> Loki
 //   metrics  container CPU/memory (cAdvisor) and object state
 //            (kube-state-metrics)                                -> Prometheus
-//   traces   OTLP from kagent and the agent runtimes            -> Tempo and Jaeger
+//   traces   OTLP from kagent and the agent runtimes            -> Tempo
 // and sends them to the lgtm pod. Saving this file rolls Alloy.
 
 // --- logs -------------------------------------------------------------------
@@ -113,7 +113,7 @@ prometheus.remote_write "lgtm" {
 // --- traces (and any OTLP metrics or logs) -----------------------------------
 
 // kagent's controller and every agent runtime send OTLP here
-// (platform/kagent/values.yaml). Traces go to Tempo and to Jaeger.
+// (platform/kagent/values.yaml). Traces go to Tempo.
 otelcol.receiver.otlp "in" {
   grpc {
     endpoint = "0.0.0.0:4317"
@@ -132,23 +132,13 @@ otelcol.receiver.otlp "in" {
 
 otelcol.processor.batch "default" {
   output {
-    traces = [otelcol.exporter.otlp.lgtm.input, otelcol.exporter.otlp.jaeger.input]
+    traces = [otelcol.exporter.otlp.lgtm.input]
   }
 }
 
 otelcol.exporter.otlp "lgtm" {
   client {
     endpoint = "lgtm.observability.svc.cluster.local:4317"
-
-    tls {
-      insecure = true
-    }
-  }
-}
-
-otelcol.exporter.otlp "jaeger" {
-  client {
-    endpoint = "jaeger.observability.svc.cluster.local:4317"
 
     tls {
       insecure = true

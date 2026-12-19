@@ -10,9 +10,8 @@
 #   kagent       kagent 1.0 + Agent Substrate, installed by the kagent CLI
 #   kagent-ui / kagent-api   port-forwards to the UI and the A2A/gRPC API
 #   lgtm         Grafana with Loki (logs), Tempo (traces) and Prometheus (metrics)
-#   alloy        collects logs, metrics and traces into lgtm (and traces into Jaeger)
+#   alloy        collects logs, metrics and traces into lgtm
 #   kube-state-metrics / mcp-grafana   object-state metrics; Grafana's MCP server for agents
-#   jaeger       a second trace UI
 #   agents       example Agents (agents/), then agents-ready waits for them
 #   trigger-bridge   Kubernetes Events and webhooks -> agent runs
 #   registry / skills   the minikube registry and the skills library in it
@@ -30,7 +29,6 @@ PROFILE = os.getenv('MINIKUBE_PROFILE', 'agent-lab')
 NS = os.getenv('KAGENT_NAMESPACE', 'kagent')
 UI_PORT = os.getenv('KAGENT_UI_PORT', '8082')
 API_PORT = os.getenv('KAGENT_API_PORT', '8083')
-JAEGER_PORT = os.getenv('JAEGER_UI_PORT', '16686')
 GRAFANA_PORT = os.getenv('GRAFANA_PORT', '3000')
 BRIDGE_PORT = os.getenv('BRIDGE_PORT', '8090')
 REGISTRY_PORT = os.getenv('REGISTRY_PORT', '5000')
@@ -142,17 +140,10 @@ k8s_resource(
 k8s_resource(
     'alloy',
     objects=[o for o in objects_of(observability_yaml, skip_kinds=('Deployment', 'Service', 'Namespace')) if o.startswith('alloy')],
-    resource_deps=['lgtm', 'kube-state-metrics', 'jaeger'],
+    resource_deps=['lgtm', 'kube-state-metrics'],
     labels=['observability'],
 )
 k8s_resource('mcp-grafana', resource_deps=['lgtm'], labels=['observability'])
-k8s_resource(
-    'jaeger',
-    port_forwards=['%s:16686' % JAEGER_PORT],
-    resource_deps=['lgtm'],
-    links=[link('http://localhost:%s' % JAEGER_PORT, 'Jaeger traces')],
-    labels=['observability'],
-)
 
 # --- agents ----------------------------------------------------------------
 
@@ -161,7 +152,7 @@ k8s_resource(
     new_name='agents',
     objects=[
         'hello:agenttemplate', 'hello:agent',
-        'k8s-triage:agenttemplate', 'k8s-triage:agent', 'jaeger-query:egresspolicy', 'grafana:remotemcpserver',
+        'k8s-triage:agenttemplate', 'k8s-triage:agent', 'grafana:remotemcpserver',
         'incident-report:agenttemplate', 'incident-report:agent',
     ],
     resource_deps=['kagent'],
