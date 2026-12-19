@@ -133,7 +133,7 @@ k8s_resource(
     new_name='agents',
     objects=[
         'hello:agenttemplate', 'hello:agent',
-        'k8s-triage:agenttemplate', 'k8s-triage:agent',
+        'k8s-triage:agenttemplate', 'k8s-triage:agent', 'jaeger-query:egresspolicy',
         'incident-report:agenttemplate', 'incident-report:agent',
     ],
     resource_deps=['kagent'],

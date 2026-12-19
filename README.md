@@ -318,7 +318,10 @@ you made a cluster before the rename, remove it with `minikube delete -p inferen
 - **Model comparison:** apply `agents/models/anthropic.yaml` and switch a
   template's `modelConfig`.
 - **Egress control:** `EgressPolicy` objects grant a runtime extra network
-  access; the default only allows the model and tool hosts kagent infers.
+  access; the default only allows the model and tool hosts kagent infers. An
+  Agent gets a policy by naming it in `egressPolicyRefs`. See
+  [`agents/k8s-triage/agent.yaml`](agents/k8s-triage/agent.yaml), which lets
+  the triage agent read traces from Jaeger.
 - **Suspend and resume:** leave a Session idle, watch its actor suspend with
   `hack/ate.sh get actors -a kagent`, then send it another message.
 - **Alerting loop:** install kube-prometheus-stack and add an Alertmanager
@@ -367,8 +370,8 @@ demo/                        crash-looping app and a sample Alertmanager payload
 - **An Agent stays not Ready.** `kubectl -n kagent describe agent <name>`: the
   conditions name the unresolved reference (model config, harness, tool server).
 - **A tool or model call returns 403 from inside a run.** That is Substrate's
-  egress policy. Use a full DNS name (`svc.namespace.svc.cluster.local`) or add
-  an `EgressPolicy`.
+  egress policy. Use a full DNS name (`svc.namespace.svc.cluster.local`), or
+  add an `EgressPolicy` and list it in the Agent's `egressPolicyRefs`.
 - **Runs hang with no answer.** Set `timeout` (and optionally `maxTokens`) on the
   ModelConfig; kagent does not bound a turn by default.
 - **`skills` fails to push on macOS.** AirPlay Receiver listens on port 5000.

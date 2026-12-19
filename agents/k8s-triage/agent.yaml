@@ -4,6 +4,11 @@
 # a second binding with requireApproval, so a run pauses and waits for you to
 # approve in the UI before it restarts or scales anything. The trigger bridge
 # sends crash-looping Pods in the `demo` namespace here (triggers/bridge).
+#
+# A sandbox can only reach the model and the tool servers kagent infers. The
+# EgressPolicy at the end adds Jaeger's query API, and the Agent opts in to it
+# with egressPolicyRefs, so the agent can read traces. Copy that pair to let an
+# agent reach any other HTTP(S) service.
 apiVersion: api.kagent.dev/v1alpha3
 kind: AgentTemplate
 metadata:
@@ -23,6 +28,13 @@ spec:
     3. Propose the smallest fix. Only call a tool that changes the cluster when
        the fix is a rollout restart or a scale change; those calls wait for a
        human to approve them. Never delete or patch resources.
+
+    Traces are in Jaeger. Its query API is plain HTTP at
+    http://jaeger.observability.svc.cluster.local:16686 under /api/v3:
+    /api/v3/services, and
+    /api/v3/traces?query.service_name=<name>&query.start_time_min=<RFC 3339>&query.start_time_max=<RFC 3339>&query.num_traces=20
+    (both times are required). Always use that full hostname: the sandbox
+    refuses short names and IP addresses.
 
     Reply in this shape:
     Cause: <one sentence>
@@ -58,3 +70,16 @@ spec:
       name: k8s-triage
   harnessRef:
     name: kagent-default
+  egressPolicyRefs:
+    - name: jaeger-query
+---
+# Extra network access for sandboxes in this namespace. It applies only to
+# Agents that list it in egressPolicyRefs. The origin must be the full DNS
+# name; Substrate refuses short ones from inside a sandbox.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: jaeger-query
+spec:
+  destinations:
+    - origin: http://jaeger.observability.svc.cluster.local:16686
