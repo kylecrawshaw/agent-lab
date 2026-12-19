@@ -25,6 +25,7 @@ aliases:
   revenue: kagent/revenue-analyst
   projects: kagent/project-coordinator
   releases: kagent/release-notes-writer
+  code: kagent/coder
 
 # Route a whole channel to one agent, by channel ID (right-click the channel,
 # "Copy link"; the ID is the last path segment). For example:

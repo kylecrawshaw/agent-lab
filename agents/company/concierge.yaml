@@ -1,6 +1,29 @@
 # Concierge: the one agent people talk to in Slack. It hands each question to
 # the department agent that owns it, as a sub-agent, and handles general asks
 # (meeting notes, weekly updates) itself.
+#
+# Connectors that are on add their own agents to this template when Tilt
+# applies it: see agents/connectors/github/concierge.yaml.
+#
+# Two ways to hand work on:
+#   subAgent      runs another template inside this agent's own runtime
+#   invoke_agent  starts a Session on another Agent through the kagent API, so
+#                 that agent runs on its own harness and sandbox (coder, on
+#                 the Claude harness). The Session shows up in the kagent UI.
+# invoke_agent can start any Agent in the cluster; only the prompt limits
+# which ones the concierge calls.
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: kagent-agents
+spec:
+  description: The kagent API, used to hand work to another Agent and read its Session.
+  url: http://kagent-controller.kagent.svc.cluster.local:8083/mcp
+  protocol: STREAMABLE_HTTP
+  # A coding run takes minutes; the install's own kagent-api server allows 30s.
+  timeout: 15m
+  sseReadTimeout: 15m
+---
 apiVersion: api.kagent.dev/v1alpha3
 kind: AgentTemplate
 metadata:
@@ -22,7 +45,28 @@ spec:
     Answer directly only for meeting notes and weekly updates (use the skills),
     or small talk. Give the team's answer back in your own words, keep its
     citation, and keep replies short enough for Slack.
+
+    A team marked "(separate agent)" is not one of your tools. Hand it the
+    question with invoke_agent: agent {"namespace": "kagent", "name": <the
+    name given>} and the full question as message, including the repository
+    and everything else the person said. Never invoke an agent that is not
+    listed here. Read the result's state:
+    - completed: relay its text.
+    - input required: the agent is waiting for a person to approve a step.
+      Say so, and that they approve it in the kagent UI under that agent's
+      Sessions, and give the session_id. Do not approve or retry it yourself.
+    - still working, or the call timed out: call get_session with the
+      session_id and last_turns 1 until the last turn is final.
+    For a follow-up on the same piece of work, call invoke_agent with that
+    session_id instead of agent.
   tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: kagent-agents
+        tools:
+          - invoke_agent
+          - get_session
     - subAgent:
         name: people_ops
         description: People Ops assistant for time off, leave, benefits and onboarding questions.

@@ -222,12 +222,36 @@ k8s_resource(
     labels=['company'],
 )
 
-company_agents_yaml = kustomize('agents/company')
+# Each connector pack (further down) is applied only when its key is in .env.
+CONNECTORS = [('stripe', 'STRIPE_API_KEY'), ('linear', 'LINEAR_API_KEY'), ('github', 'GITHUB_TOKEN')]
+CONNECTORS_ON = [name for name, var in CONNECTORS if ENV.get(var)]
+
+def with_connector_subagents(rendered):
+    """Adds the agents in agents/connectors/<name>/concierge.yaml to the
+    concierge template, for the connectors that are on."""
+    extra = []
+    for name in CONNECTORS_ON:
+        extra += read_yaml('agents/connectors/%s/concierge.yaml' % name, default=[])
+    if not extra:
+        return rendered
+    objs = decode_yaml_stream(rendered)
+    for o in objs:
+        if o['kind'] == 'AgentTemplate' and o['metadata']['name'] == 'concierge':
+            o['spec']['systemPrompt'] += '\nThese teams are also available:\n' + ''.join(
+                ['- %s%s: %s\n' % (e.get('agent', e['name']), ' (separate agent)' if e.get('agent') else '', e['route']) for e in extra])
+            o['spec']['tools'] += [{'subAgent': {
+                'name': e['name'],
+                'description': e['description'],
+                'templateRef': {'name': e['template']},
+            }} for e in extra if e.get('template')]
+    return encode_yaml_stream(objs)
+
+company_agents_yaml = with_connector_subagents(kustomize('agents/company'))
 k8s_yaml(company_agents_yaml)
 k8s_resource(
     new_name='company-agents',
     objects=objects_of(company_agents_yaml),
-    resource_deps=['kagent', 'skills', 'company-kb', 'design-studio'],
+    resource_deps=['kagent', 'skills', 'company-kb', 'design-studio'] + ['connector-' + c for c in CONNECTORS_ON],
     labels=['company'],
 )
 
@@ -240,8 +264,6 @@ local_resource(
     labels=['company'],
 )
 
-# Each connector pack is applied only when its key is in .env.
-CONNECTORS = [('stripe', 'STRIPE_API_KEY'), ('linear', 'LINEAR_API_KEY'), ('github', 'GITHUB_TOKEN')]
 connector_resources = []
 for name, var in CONNECTORS:
     if not ENV.get(var):
