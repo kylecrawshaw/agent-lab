@@ -13,8 +13,7 @@ need kagent helm kubectl jq
 
 got="$(kagent version 2>/dev/null | jq -r '.kagent_version // empty' || true)"
 if [[ "${got}" != "${KAGENT_VERSION}" ]]; then
-  die "kagent CLI is '${got:-missing}', this repo pins ${KAGENT_VERSION}. Install it with:
-  curl -sL https://kagent.dev/install | bash -s -- --version v${KAGENT_VERSION}"
+  die "kagent CLI is '${got:-missing}', this repo pins ${KAGENT_VERSION}. Run: make kagent-cli"
 fi
 
 # The CLI and Helm act on the current kubectl context, so refuse to touch

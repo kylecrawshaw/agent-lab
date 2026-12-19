@@ -169,6 +169,10 @@ custom_build(
     deps=['company/mcp-kb'],
     ignore=['company/mcp-kb/deploy'],
     disable_push=True,
+    # Deploy $EXPECTED_REF as built. Without this, Tilt re-tags the image in
+    # the host's Docker under a content hash that was never loaded into the
+    # node, and the pod fails with ErrImagePull from docker.io.
+    skips_local_docker=True,
 )
 company_yaml = kustomize('company')
 k8s_yaml(company_yaml)
@@ -232,6 +236,7 @@ custom_build(
     'docker build -t $EXPECTED_REF triggers/bridge && minikube -p %s image load $EXPECTED_REF' % PROFILE,
     deps=['triggers/bridge/cmd', 'triggers/bridge/internal', 'triggers/bridge/go.mod', 'triggers/bridge/go.sum', 'triggers/bridge/Dockerfile'],
     disable_push=True,
+    skips_local_docker=True,  # see company-kb above
 )
 bridge_yaml = kustomize('triggers/bridge/deploy')
 k8s_yaml(bridge_yaml)

@@ -14,6 +14,10 @@ help: ## List targets
 env: ## Create .env from .env.example if it is missing
 	@test -f .env || { cp .env.example .env && echo "created .env; add your model API key"; }
 
+.PHONY: kagent-cli
+kagent-cli: ## Download the pinned kagent CLI into ./bin and check its SHA-256
+	hack/install-kagent-cli.sh
+
 .PHONY: preflight
 preflight: ## Check that the required tools are installed
 	@source hack/lib.sh && need minikube kubectl helm tilt kagent jq curl docker go && \
@@ -63,7 +67,7 @@ secrets: ## Copy Slack and connector keys from .env into Kubernetes Secrets
 
 .PHONY: sessions
 sessions: ## List agent Sessions (needs the kagent-api port-forward from Tilt)
-	kagent agent session list
+	source hack/lib.sh && kagent agent session list
 
 .PHONY: demo-crash
 demo-crash: ## Deploy the crash-looping demo app (fires the crashloop-triage trigger)

@@ -7,4 +7,5 @@
 tilt_modules/
 .tiltbuild/
 /triggers/bridge/trigger-bridge
+/bin/
 *.log
