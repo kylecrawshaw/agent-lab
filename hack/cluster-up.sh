@@ -40,9 +40,10 @@ else
     --cpus "${MINIKUBE_CPUS}"
     --memory "${MINIKUBE_MEMORY}"
     --disk-size "${MINIKUBE_DISK}"
-    # Pull Substrate's images in parallel instead of one at a time.
-    --extra-config kubelet.serialize-image-pulls=false
-    --extra-config kubelet.max-parallel-image-pulls=4
+    # No kubelet --extra-config here: minikube passes them as command-line
+    # flags, and kubelet 1.37 no longer accepts flags such as
+    # --max-parallel-image-pulls (they are kubelet config fields only), so the
+    # kubelet exits and kubeadm init fails with "connection refused" on :8443.
   )
   # MINIKUBE_START_ARGS adds flags, for example "--gpus all" or "--driver=qemu".
   read -r -a extra <<<"${MINIKUBE_START_ARGS:-}"
