@@ -51,6 +51,9 @@ type Sender func(ctx context.Context, userID string, req a2a.Request) (*a2a.Resu
 // Responder answers a run that paused for tool approval (normally (*a2a.Client).Respond).
 type Responder func(ctx context.Context, userID string, req a2a.Response) (*a2a.Result, error)
 
+// TaskReader reads a task from its Agent (normally (*a2a.Client).Task).
+type TaskReader func(ctx context.Context, userID, namespace, agent, taskID string) (*a2a.Result, error)
+
 type thread struct {
 	agent     string
 	contextID string
@@ -59,17 +62,23 @@ type thread struct {
 
 // Handler routes Slack messages to Agents and posts their answers.
 type Handler struct {
-	Config    *Config
-	Slack     Slack
-	Send      Sender
-	Respond   Responder
+	Config  *Config
+	Slack   Slack
+	Send    Sender
+	Respond Responder
+	// Task lets the bot show approval buttons for a Session that the agent it
+	// asked started on another Agent. Nil leaves those to the agent's reply.
+	Task      TaskReader
 	BotUserID string
 	Log       *slog.Logger
 
 	mu      sync.Mutex
 	threads map[string]*thread
-	handled map[string]time.Time
-	now     func() time.Time
+	// handoffs maps a handed-off Session to its Agent, for a later turn that
+	// continues it by id alone.
+	handoffs map[string]string
+	handled  map[string]time.Time
+	now      func() time.Time
 }
 
 var mentionRe = regexp.MustCompile(`<@[A-Z0-9]+>`)
@@ -141,7 +150,7 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 		h.remember(key, agent, res.ContextID)
 	}
 	h.react(ctx, in, "white_check_mark", true)
-	h.present(ctx, in.Channel, root, agent, in.User, res)
+	h.present(ctx, in.Channel, root, agent, in.User, res, false)
 }
 
 // route picks the agent: an existing thread keeps its agent, then an

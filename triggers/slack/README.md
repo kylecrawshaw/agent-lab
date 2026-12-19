@@ -95,6 +95,13 @@ a tool or an MCP server: the bot lists whatever kagent reports.
   run, and `requesterCanApprove: false` leaves only them. Anyone else gets a
   reply saying who can.
 - A rejection tells the agent "Rejected in Slack by <user ID>", so it can say so.
+- **Work handed to another agent.** The concierge starts `coder` as a separate
+  agent with the kagent API's `invoke_agent` tool, so when `coder` pauses the
+  concierge's own run has already finished. The bot reads that hand-off from
+  the run's recorded tool calls (not from the reply text), fetches the paused
+  task from kagent, and posts its buttons as `coder` in place of the
+  concierge's reply. The decision goes to `coder`; the thread stays with the
+  concierge.
 - If the pause is not a tool approval (a question for the user, for example) or
   can't be read, the reply links the kagent UI instead (`uiURL`).
 - Enabling this turns on **Interactivity** in the app. Run `make slack-app`

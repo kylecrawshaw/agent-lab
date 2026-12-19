@@ -112,6 +112,13 @@ func main() {
 			defer cancel()
 			return c.Respond(ctx, req)
 		},
+		Task: func(ctx context.Context, userID, namespace, agent, taskID string) (*a2a.Result, error) {
+			c := *client
+			c.UserID = userID
+			ctx, cancel := context.WithTimeout(ctx, time.Minute)
+			defer cancel()
+			return c.Task(ctx, namespace, agent, taskID)
+		},
 	}
 
 	go func() {

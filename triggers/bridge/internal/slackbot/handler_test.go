@@ -72,6 +72,19 @@ type fakeKagent struct {
 	state    a2atypes.TaskState
 	// approval, when set, is the HITL payload of an input-required pause.
 	approval map[string]any
+	// child, when set, is a task on another Agent that the answering agent
+	// started with invoke_agent and that waits for approval.
+	child *a2atypes.Task
+}
+
+// GetTask serves the handed-off task.
+func (f *fakeKagent) GetTask(_ context.Context, req *a2atypes.GetTaskRequest) (*a2atypes.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.child == nil || req.ID != f.child.ID {
+		return nil, a2atypes.ErrTaskNotFound
+	}
+	return f.child, nil
 }
 
 func (f *fakeKagent) SendMessage(_ context.Context, req *a2atypes.SendMessageRequest) (a2atypes.SendMessageResult, error) {
@@ -103,8 +116,16 @@ func (f *fakeKagent) SendMessage(_ context.Context, req *a2atypes.SendMessageReq
 			text += string(t)
 		}
 	}
-	return &a2atypes.Task{ID: "t", ContextID: ctxID, Status: a2atypes.TaskStatus{State: state},
-		Artifacts: []*a2atypes.Artifact{{Parts: a2atypes.ContentParts{a2atypes.NewTextPart("**Answer** to: " + text)}}}}, nil
+	arts := []*a2atypes.Artifact{{Parts: a2atypes.ContentParts{a2atypes.NewTextPart("**Answer** to: " + text)}}}
+	if f.child != nil {
+		arts = append([]*a2atypes.Artifact{{Parts: a2atypes.ContentParts{
+			a2atypes.NewDataPart(map[string]any{"id": "call-1", "name": "invoke_agent",
+				"args": map[string]any{"agent": map[string]any{"namespace": "kagent", "name": "coder"}, "message": text}}),
+			a2atypes.NewDataPart(map[string]any{"id": "call-1", "name": "invoke_agent", "response": map[string]any{"output": map[string]any{
+				"state": string(f.child.Status.State), "task_id": string(f.child.ID), "context_id": f.child.ContextID, "session_id": f.child.ContextID}}}),
+		}}}, arts...)
+	}
+	return &a2atypes.Task{ID: "t", ContextID: ctxID, Status: a2atypes.TaskStatus{State: state}, Artifacts: arts}, nil
 }
 
 func setup(t *testing.T) (*Handler, *fakeSlack, *fakeKagent) {
@@ -139,6 +160,9 @@ func setup(t *testing.T) (*Handler, *fakeSlack, *fakeKagent) {
 		},
 		Send: func(ctx context.Context, userID string, req a2a.Request) (*a2a.Result, error) {
 			return (&a2a.Client{GatewayURL: srv.URL, UserID: userID}).Send(ctx, req)
+		},
+		Task: func(ctx context.Context, userID, namespace, agent, taskID string) (*a2a.Result, error) {
+			return (&a2a.Client{GatewayURL: srv.URL, UserID: userID}).Task(ctx, namespace, agent, taskID)
 		},
 	}
 	return h, fs, fk
@@ -443,5 +467,77 @@ func TestUnreadablePauseLinksTheUI(t *testing.T) {
 	h.Handle(context.Background(), Inbound{Channel: "D9", ChannelType: "im", User: "U9", Text: "k8s: scale it", TS: "9.1"})
 	if len(fs.replies[0].blocks) != 0 || !strings.Contains(fs.replies[0].text, "waiting for an approval in the kagent UI: http://localhost:8082") {
 		t.Errorf("want the UI link, got %+v", fs.replies[0])
+	}
+}
+
+// pausedChild is a task on kagent/coder that waits for a tool approval.
+func pausedChild() *a2atypes.Task {
+	status := a2atypes.NewMessage(a2atypes.MessageRoleAgent, a2atypes.NewTextPart("Claude requires approval before calling create_branch."))
+	status.Extensions = []string{a2a.HITLExtensionURI}
+	status.Metadata = map[string]any{a2a.HITLExtensionURI: map[string]any{
+		"type":  "tool_approval_request",
+		"tools": []any{map[string]any{"id": "tool-9", "name": "create_branch", "args": map[string]any{"branch": "fix"}}},
+	}}
+	return &a2atypes.Task{ID: "child-t", ContextID: "child-ctx", Status: a2atypes.TaskStatus{State: a2atypes.TaskStateInputRequired, Message: status}}
+}
+
+// The concierge hands work to coder with invoke_agent; coder pauses, and the
+// concierge's own run completes. The bot shows coder's approval.
+func TestHandedOffRunGetsButtons(t *testing.T) {
+	h, fs, fk := setup(t)
+	fk.child = pausedChild()
+	ctx := context.Background()
+	h.Handle(ctx, Inbound{Channel: "D9", ChannelType: "im", User: "UREQ", Text: "add a branch in owner/repo", TS: "9.1"})
+
+	if len(fs.replies) != 1 || len(fs.replies[0].blocks) != 2 {
+		t.Fatalf("want only the approval message, got %+v", fs.replies)
+	}
+	if fs.replies[0].as != "coder" || !strings.Contains(fs.replies[0].text, "`create_branch`") {
+		t.Errorf("approval = %q as %q", fs.replies[0].text, fs.replies[0].as)
+	}
+	approve := fs.replies[0].blocks[1].(*slack.ActionBlock).Elements.ElementSet[0].(*slack.ButtonBlockElement)
+	h.HandleAction(ctx, Action{Channel: "D9", MessageTS: "9.2", ThreadTS: "9.1", User: "UREQ", ActionID: ActionApprove, Value: approve.Value})
+
+	last := fk.calls[len(fk.calls)-1].Message
+	if last.TaskID != "child-t" || last.ContextID != "child-ctx" {
+		t.Errorf("decision went to %q/%q", last.TaskID, last.ContextID)
+	}
+	if got := fk.paths[len(fk.paths)-1]; got != "/agents/kagent/coder" {
+		t.Errorf("decision posted to %q", got)
+	}
+	if got := fs.replies[len(fs.replies)-1]; got.as != "coder" || !strings.HasPrefix(got.text, "resumed") {
+		t.Errorf("coder's result not posted: %+v", got)
+	}
+
+	// The thread still belongs to the concierge and its Session.
+	fk.child = nil
+	h.Handle(ctx, Inbound{Channel: "D9", ChannelType: "im", User: "UREQ", Text: "thanks", TS: "9.3", ThreadTS: "9.1"})
+	if got := fk.paths[len(fk.paths)-1]; got != "/agents/kagent/concierge" {
+		t.Errorf("follow-up went to %q", got)
+	}
+	if got := fk.calls[len(fk.calls)-1].Message.ContextID; got != "ctx-1" {
+		t.Errorf("follow-up context = %q", got)
+	}
+}
+
+// Without a way to read the other Agent's task, or when it has been decided
+// already, the agent's own reply is posted.
+func TestHandedOffRunFallsBackToTheReply(t *testing.T) {
+	h, fs, fk := setup(t)
+	fk.child = pausedChild()
+	h.Task = nil
+	h.Handle(context.Background(), Inbound{Channel: "D9", ChannelType: "im", User: "UREQ", Text: "add a branch", TS: "9.1"})
+	if len(fs.replies) != 1 || len(fs.replies[0].blocks) != 0 || !strings.Contains(fs.replies[0].text, "Answer") {
+		t.Fatalf("want the plain reply, got %+v", fs.replies)
+	}
+
+	h, fs, fk = setup(t)
+	fk.child = pausedChild()
+	h.Task = func(context.Context, string, string, string, string) (*a2a.Result, error) {
+		return &a2a.Result{TaskID: "child-t", State: "TASK_STATE_COMPLETED"}, nil
+	}
+	h.Handle(context.Background(), Inbound{Channel: "D9", ChannelType: "im", User: "UREQ", Text: "add a branch", TS: "9.1"})
+	if len(fs.replies) != 0 {
+		t.Fatalf("a decided handoff needs no buttons and no stale notice, got %+v", fs.replies)
 	}
 }

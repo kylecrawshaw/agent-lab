@@ -1,6 +1,7 @@
 package slackbot
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -42,12 +43,15 @@ type pending struct {
 	ContextID string   `json:"c"`
 	Requester string   `json:"r"`
 	ToolIDs   []string `json:"i"`
+	// Handoff marks a run on an Agent that the thread's own agent started.
+	// The thread stays with its own agent after the decision.
+	Handoff bool `json:"h,omitempty"`
 }
 
 // approvalBlocks renders a pause for tool approval as text plus Approve and
 // Reject buttons. Every pending call is decided together, so the message lists
 // them all. The caller falls back to the kagent UI link when res.Approval is nil.
-func (h *Handler) approvalBlocks(agent, requester string, res *a2a.Result) (string, []slack.Block) {
+func (h *Handler) approvalBlocks(agent, requester string, res *a2a.Result, handoff bool) (string, []slack.Block) {
 	ap := res.Approval
 	var b strings.Builder
 	b.WriteString(":raised_hand: *Approval needed*")
@@ -63,13 +67,12 @@ func (h *Handler) approvalBlocks(agent, requester string, res *a2a.Result) (stri
 		ids = append(ids, t.ID)
 		fmt.Fprintf(&b, "• `%s`", escape(t.Name))
 		if len(t.Args) > 0 {
-			args, _ := json.Marshal(t.Args)
-			b.WriteString(" ```" + escape(strings.ReplaceAll(clip(string(args), maxArgsLen), "```", "'''")) + "```")
+			b.WriteString(" ```" + escape(strings.ReplaceAll(clip(compactJSON(t.Args), maxArgsLen), "```", "'''")) + "```")
 		}
 		b.WriteString("\n")
 	}
 	text := clip(strings.TrimSpace(b.String()), maxTextLen)
-	val, _ := json.Marshal(pending{Agent: agent, TaskID: res.TaskID, ContextID: res.ContextID, Requester: requester, ToolIDs: ids})
+	val, _ := json.Marshal(pending{Agent: agent, TaskID: res.TaskID, ContextID: res.ContextID, Requester: requester, ToolIDs: ids, Handoff: handoff})
 	approve := slack.NewButtonBlockElement(ActionApprove, string(val), slack.NewTextBlockObject(slack.PlainTextType, "Approve", false, false))
 	approve.Style = slack.StylePrimary
 	reject := slack.NewButtonBlockElement(ActionReject, string(val), slack.NewTextBlockObject(slack.PlainTextType, "Reject", false, false))
@@ -82,11 +85,17 @@ func (h *Handler) approvalBlocks(agent, requester string, res *a2a.Result) (stri
 
 // present posts a run's outcome: the approval buttons when it paused on a call
 // that can be read, otherwise the plain reply (which links the kagent UI for a
-// pause it cannot show).
-func (h *Handler) present(ctx context.Context, channel, thread, agent, requester string, res *a2a.Result) {
+// pause it cannot show). handoff says the run is on an Agent that the thread's
+// own agent started.
+func (h *Handler) present(ctx context.Context, channel, thread, agent, requester string, res *a2a.Result, handoff bool) {
 	_, name, _ := splitRef(agent)
+	// The agent handed work to other Agents that now wait for approval. Its
+	// own reply only says so, so the buttons replace it when all can be shown.
+	if len(res.Paused) > 0 && h.presentHandoffs(ctx, channel, thread, requester, res.Paused) {
+		return
+	}
 	if res.State == "TASK_STATE_INPUT_REQUIRED" && res.Approval != nil && res.TaskID != "" {
-		text, blocks := h.approvalBlocks(agent, requester, res)
+		text, blocks := h.approvalBlocks(agent, requester, res, handoff)
 		if err := h.Slack.ReplyBlocks(ctx, channel, thread, text, name, blocks); err != nil {
 			h.Log.Error("post approval", "channel", channel, "error", err)
 			// Without buttons nobody could answer: say where to approve instead.
@@ -96,6 +105,70 @@ func (h *Handler) present(ctx context.Context, channel, thread, agent, requester
 		return
 	}
 	h.reply(ctx, channel, thread, h.format(agent, res), name)
+}
+
+// presentHandoffs posts approval buttons for Sessions on other Agents that
+// wait for a tool approval. Each pause is read from kagent, not taken from the
+// reporting agent. It returns true when every one was posted with buttons.
+func (h *Handler) presentHandoffs(ctx context.Context, channel, thread, requester string, paused []a2a.Handoff) bool {
+	if h.Task == nil {
+		return false
+	}
+	all := true
+	for _, p := range paused {
+		agent := h.handoffAgent(p)
+		ns, name, err := splitRef(agent)
+		if err != nil {
+			h.Log.Warn("paused handoff without a known agent", "context", p.ContextID)
+			all = false
+			continue
+		}
+		res, err := h.Task(ctx, h.userID(requester), ns, name, p.TaskID)
+		if err != nil {
+			h.Log.Error("read handed-off task", "agent", agent, "task", p.TaskID, "error", err)
+			all = false
+			continue
+		}
+		if res.State != "TASK_STATE_INPUT_REQUIRED" {
+			continue // decided elsewhere in the meantime
+		}
+		if res.Approval == nil || res.TaskID == "" {
+			all = false // a pause the bot cannot show: leave it to the reply
+			continue
+		}
+		if res.ContextID == "" {
+			res.ContextID = p.ContextID
+		}
+		h.Log.Info("approval for a handed-off run", "agent", agent, "task", res.TaskID)
+		text, blocks := h.approvalBlocks(agent, requester, res, true)
+		if err := h.Slack.ReplyBlocks(ctx, channel, thread, text, name, blocks); err != nil {
+			h.Log.Error("post approval", "channel", channel, "error", err)
+			all = false
+		}
+	}
+	return all
+}
+
+// handoffAgent names a handed-off Session's Agent as "namespace/name". A call
+// that continued a Session by id does not name it, so it is remembered from
+// the call that started the Session.
+func (h *Handler) handoffAgent(p a2a.Handoff) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if p.Agent != "" {
+		ns := p.Namespace
+		if ns == "" {
+			ns = "kagent"
+		}
+		if h.handoffs == nil {
+			h.handoffs = map[string]string{}
+		}
+		if len(h.handoffs) > 2000 { // a lab bot: forget rather than grow
+			h.handoffs = map[string]string{}
+		}
+		h.handoffs[p.ContextID] = ns + "/" + p.Agent
+	}
+	return h.handoffs[p.ContextID]
 }
 
 // HandleAction decides a paused run from an Approve or Reject click.
@@ -167,10 +240,12 @@ func (h *Handler) HandleAction(ctx context.Context, a Action) {
 		h.reply(ctx, a.Channel, thread, msg, "")
 		return
 	}
-	if res.ContextID != "" {
+	// A handed-off run is not the thread's Session: follow-ups still go to
+	// the agent the thread belongs to.
+	if res.ContextID != "" && !p.Handoff {
 		h.remember(a.Channel+"/"+thread, p.Agent, res.ContextID)
 	}
-	h.present(ctx, a.Channel, thread, p.Agent, p.Requester, res)
+	h.present(ctx, a.Channel, thread, p.Agent, p.Requester, res, p.Handoff)
 }
 
 // canApprove reports whether clicker may decide a run that requester started.
@@ -203,6 +278,18 @@ func (c *Config) approverText(requester string) string {
 		return "an approver, and none is configured"
 	}
 	return strings.Join(who, " or ")
+}
+
+// compactJSON renders v on one line and leaves <, > and & as they are, for
+// escape to handle; json.Marshal would turn them into \u003c and so on.
+func compactJSON(v any) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // escape neutralises what Slack would treat as markup (mentions, links).

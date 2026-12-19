@@ -108,13 +108,31 @@ type Result struct {
 	// could be read. It is nil for any other pause (a question for the user,
 	// say) and when the client did not activate HITL.
 	Approval *Approval `json:"approval,omitempty"`
+	// Paused lists the Sessions this run started on other Agents (with the
+	// kagent API's invoke_agent tool) that came back waiting for input. The
+	// run itself usually completes, so its state does not show them.
+	Paused []Handoff `json:"paused,omitempty"`
 }
 
+// Handoff is a Session on another Agent, started by an invoke_agent tool call.
+type Handoff struct {
+	// Namespace and Agent are empty when the call continued a Session by id
+	// and so did not name its Agent.
+	Namespace string `json:"namespace,omitempty"`
+	Agent     string `json:"agent,omitempty"`
+	TaskID    string `json:"taskId"`
+	ContextID string `json:"contextId"`
+}
+
+// invokeAgentTool is the kagent API MCP tool that starts or continues a
+// Session on another Agent.
+const invokeAgentTool = "invoke_agent"
+
 type rpcRequest struct {
-	JSONRPC string                  `json:"jsonrpc"`
-	ID      string                  `json:"id"`
-	Method  string                  `json:"method"`
-	Params  *a2a.SendMessageRequest `json:"params"`
+	JSONRPC string `json:"jsonrpc"`
+	ID      string `json:"id"`
+	Method  string `json:"method"`
+	Params  any    `json:"params"`
 }
 
 type rpcError struct {
@@ -123,8 +141,8 @@ type rpcError struct {
 }
 
 type rpcResponse struct {
-	Result *a2a.StreamResponse `json:"result"`
-	Error  *rpcError           `json:"error"`
+	Result json.RawMessage `json:"result"`
+	Error  *rpcError       `json:"error"`
 }
 
 // Endpoint returns the JSON-RPC URL for an Agent.
@@ -173,16 +191,41 @@ func (c *Client) Respond(ctx context.Context, r Response) (*Result, error) {
 	return c.post(ctx, r.Namespace, r.Agent, msg, true, true)
 }
 
+// Task reads a task's current state from its Agent. A task that waits for
+// tool approval comes back with Result.Approval set, as it would from Send.
+func (c *Client) Task(ctx context.Context, namespace, agent, taskID string) (*Result, error) {
+	if taskID == "" {
+		return nil, fmt.Errorf("a2a %s: a task id is required", agent)
+	}
+	raw, err := c.call(ctx, namespace, agent, "GetTask", taskID, &a2a.GetTaskRequest{ID: a2a.TaskID(taskID)}, true)
+	if err != nil {
+		return nil, err
+	}
+	var task a2a.Task
+	if err := json.Unmarshal(raw, &task); err != nil {
+		return nil, fmt.Errorf("a2a %s: decode task: %w", agent, err)
+	}
+	return summarise(&task), nil
+}
+
 func (c *Client) post(ctx context.Context, namespace, agent string, msg *a2a.Message, wait, hitl bool) (*Result, error) {
-	body, err := json.Marshal(rpcRequest{
-		JSONRPC: "2.0",
-		ID:      msg.ID,
-		Method:  "SendMessage",
-		Params: &a2a.SendMessageRequest{
-			Message: msg,
-			Config:  &a2a.SendMessageConfig{ReturnImmediately: !wait},
-		},
-	})
+	raw, err := c.call(ctx, namespace, agent, "SendMessage", msg.ID, &a2a.SendMessageRequest{
+		Message: msg,
+		Config:  &a2a.SendMessageConfig{ReturnImmediately: !wait},
+	}, hitl)
+	if err != nil {
+		return nil, err
+	}
+	var out a2a.StreamResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("a2a %s: decode response: %w", agent, err)
+	}
+	return summarise(out.Event), nil
+}
+
+// call makes one JSON-RPC request to an Agent and returns the raw result.
+func (c *Client) call(ctx context.Context, namespace, agent, method, id string, params any, hitl bool) (json.RawMessage, error) {
+	body, err := json.Marshal(rpcRequest{JSONRPC: "2.0", ID: id, Method: method, Params: params})
 	if err != nil {
 		return nil, err
 	}
@@ -221,10 +264,10 @@ func (c *Client) post(ctx context.Context, namespace, agent string, msg *a2a.Mes
 	if out.Error != nil {
 		return nil, fmt.Errorf("a2a %s: rpc error %d: %s", agent, out.Error.Code, out.Error.Message)
 	}
-	if out.Result == nil {
+	if len(out.Result) == 0 || string(out.Result) == "null" {
 		return nil, fmt.Errorf("a2a %s: empty result", agent)
 	}
-	return summarise(out.Result.Event), nil
+	return out.Result, nil
 }
 
 func summarise(ev a2a.Event) *Result {
@@ -244,6 +287,7 @@ func summarise(ev a2a.Event) *Result {
 		if v.Status.State == a2a.TaskStateInputRequired {
 			res.Approval = parseApproval(v.Status.Message)
 		}
+		res.Paused = pausedHandoffs(v.Artifacts)
 		return res
 	case *a2a.Message:
 		return &Result{ContextID: v.ContextID, TaskID: string(v.TaskID), Text: text(v.Parts)}
@@ -305,4 +349,70 @@ func parseApproval(m *a2a.Message) *Approval {
 		}
 	}
 	return a
+}
+
+// pausedHandoffs finds invoke_agent calls whose Session came back waiting for
+// input. kagent records a tool call and its result as data parts: the call
+// carries the arguments (which Agent), the result the Session, task and state.
+// Only this structured record is read, never the model's text. A Session that
+// was invoked more than once is reported by its last result.
+func pausedHandoffs(arts []*a2a.Artifact) []Handoff {
+	type ref struct{ ns, name string }
+	calls := map[string]ref{}
+	last := map[string]int{} // context id -> index in out
+	var out []Handoff
+	for _, art := range arts {
+		for _, p := range art.Parts {
+			d, ok := p.Content.(a2a.Data)
+			if !ok {
+				continue
+			}
+			m, ok := d.Value.(map[string]any)
+			if !ok || m["name"] != invokeAgentTool {
+				continue
+			}
+			id, _ := m["id"].(string)
+			if args, ok := m["args"].(map[string]any); ok {
+				if ag, ok := args["agent"].(map[string]any); ok {
+					ns, _ := ag["namespace"].(string)
+					name, _ := ag["name"].(string)
+					calls[id] = ref{ns, name}
+				}
+				continue
+			}
+			resp, _ := m["response"].(map[string]any)
+			o, _ := resp["output"].(map[string]any)
+			if o == nil {
+				continue
+			}
+			state, _ := o["state"].(string)
+			taskID, _ := o["task_id"].(string)
+			ctxID, _ := o["context_id"].(string)
+			if ctxID == "" {
+				ctxID, _ = o["session_id"].(string)
+			}
+			if ctxID == "" {
+				continue
+			}
+			if i, seen := last[ctxID]; seen { // a later turn replaces the earlier one
+				out[i].TaskID = ""
+			}
+			if state != string(a2a.TaskStateInputRequired) || taskID == "" {
+				delete(last, ctxID)
+				continue
+			}
+			last[ctxID] = len(out)
+			out = append(out, Handoff{Namespace: calls[id].ns, Agent: calls[id].name, TaskID: taskID, ContextID: ctxID})
+		}
+	}
+	kept := out[:0]
+	for _, h := range out {
+		if h.TaskID != "" {
+			kept = append(kept, h)
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
 }

@@ -231,3 +231,52 @@ func TestSummariseJoinsStreamedParts(t *testing.T) {
 		t.Errorf("text = %q, want %q", got, want)
 	}
 }
+
+func invokeParts(callID, agent, state, taskID, ctxID string) a2a.ContentParts {
+	args := map[string]any{"message": "do it"}
+	if agent != "" {
+		args["agent"] = map[string]any{"namespace": "kagent", "name": agent}
+	} else {
+		args["session_id"] = ctxID
+	}
+	return a2a.ContentParts{
+		a2a.NewDataPart(map[string]any{"id": callID, "name": "invoke_agent", "args": args}),
+		a2a.NewDataPart(map[string]any{"id": callID, "name": "invoke_agent", "response": map[string]any{
+			"output": map[string]any{"state": state, "task_id": taskID, "context_id": ctxID, "session_id": ctxID}}}),
+	}
+}
+
+func TestSummariseFindsPausedHandoffs(t *testing.T) {
+	const paused, done = "TASK_STATE_INPUT_REQUIRED", "TASK_STATE_COMPLETED"
+	task := &a2a.Task{Status: a2a.TaskStatus{State: a2a.TaskStateCompleted}, Artifacts: []*a2a.Artifact{
+		{Parts: invokeParts("c1", "coder", paused, "t1", "s1")},
+		{Parts: invokeParts("c2", "hello", done, "t2", "s2")},
+		// Another tool with the same shape is not a handoff.
+		{Parts: a2a.ContentParts{a2a.NewDataPart(map[string]any{"id": "c3", "name": "get_session", "response": map[string]any{
+			"output": map[string]any{"state": paused, "task_id": "t3", "context_id": "s3"}}})}},
+		{Parts: invokeParts("c4", "", paused, "t4", "s4")},
+		{Parts: a2a.ContentParts{a2a.NewTextPart("coder is waiting")}},
+	}}
+	got := summarise(task).Paused
+	want := []Handoff{
+		{Namespace: "kagent", Agent: "coder", TaskID: "t1", ContextID: "s1"},
+		{TaskID: "t4", ContextID: "s4"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("paused = %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("paused[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+
+	// A Session that paused and then finished in the same run is not paused.
+	task.Artifacts = []*a2a.Artifact{
+		{Parts: invokeParts("c1", "coder", paused, "t1", "s1")},
+		{Parts: invokeParts("c2", "", done, "t1b", "s1")},
+	}
+	if got := summarise(task).Paused; got != nil {
+		t.Errorf("paused = %+v, want none", got)
+	}
+}
