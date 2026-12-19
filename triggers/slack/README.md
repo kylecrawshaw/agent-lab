@@ -122,7 +122,8 @@ a tool or an MCP server: the bot lists whatever kagent reports.
   concierge's reply. The decision goes to `coder`; the thread stays with the
   concierge.
 - If the pause is not a tool approval (a question for the user, for example) or
-  can't be read, the reply links the kagent UI instead (`uiURL`).
+  can't be read, the reply shows the pause's own text, says the agent is
+  waiting for your input, and links the kagent UI (`uiURL`).
 - Enabling this turns on **Interactivity** in the app. Run `make slack-app`
   again for an existing app (or switch it on under *Interactivity & Shortcuts*);
   Socket Mode needs no request URL.
@@ -170,12 +171,17 @@ rolls the bot.
   alias hands the thread to another agent. The name is the agent the bot
   called: when the concierge asks People Ops, the reply still says
   `concierge`, because the bot only sees the concierge's answer.
-- **Thinking indicator.** In a direct message the bot sets the thread's
-  status to "is thinking..." while the agent works
-  (`assistant.threads.setStatus`) and clears it when the answer is posted or
-  the call fails.
-- **Scopes for that.** The sender name needs `chat:write.customize` and the
-  title needs `assistant:write` plus the manifest's `agent_view`. An app made
+- **Working indicator.** In DMs and channel threads alike the bot sets the
+  thread's status to "is working on it..." while the agent works, with a few
+  rotating lines that name the agent (`loadingMessages` in
+  [`deploy/slack.yaml`](deploy/slack.yaml)), and clears it when the answer is
+  posted or the call fails. The same happens after an Approve or Reject click,
+  while the run resumes. If Slack refuses the call (a missing scope, an app
+  made from an older manifest), the bot logs one `thread status failed` warning
+  per error; set `LOG_LEVEL=debug` to see every call.
+- **Scopes for that.** The sender name needs `chat:write.customize`, the
+  title needs `assistant:write` plus the manifest's `agent_view`, and the
+  status needs `chat:write` (Slack accepts it in channels since March 2026). An app made
   from an older manifest keeps working without them, with the bot's own name
   and no titles; run `make slack-app` again to add them.
 

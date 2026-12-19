@@ -37,6 +37,7 @@ type fakeSlack struct {
 	reactions  []string
 	titles     []string
 	statuses   []string
+	loading    [][]string
 }
 
 func (f *fakeSlack) Reply(_ context.Context, channel, threadTS, text, as string) error {
@@ -53,10 +54,11 @@ func (f *fakeSlack) SetTitle(_ context.Context, channel, threadTS, title string)
 	return nil
 }
 
-func (f *fakeSlack) SetStatus(_ context.Context, channel, threadTS, status string) error {
+func (f *fakeSlack) SetStatus(_ context.Context, channel, threadTS, status string, loading []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.statuses = append(f.statuses, channel+"/"+threadTS+" "+status)
+	f.loading = append(f.loading, loading)
 	return nil
 }
 
@@ -223,8 +225,13 @@ func TestMentionRoutesToConciergeAndThreadContinues(t *testing.T) {
 	if len(fs.titles) != 0 {
 		t.Errorf("channel threads have no title, got %v", fs.titles)
 	}
-	if len(fs.statuses) != 0 {
-		t.Errorf("channel threads have no status, got %v", fs.statuses)
+	// Channel threads show the working status too, set then cleared per call.
+	wantCh := []string{"CGEN/100.1 is working on it...", "CGEN/100.1 ", "CGEN/100.1 is working on it...", "CGEN/100.1 "}
+	if strings.Join(fs.statuses, "|") != strings.Join(wantCh, "|") {
+		t.Errorf("statuses = %q, want %q", fs.statuses, wantCh)
+	}
+	if len(fs.loading[0]) == 0 || !strings.Contains(fs.loading[0][0], "concierge") {
+		t.Errorf("loading lines should name the agent: %q", fs.loading[0])
 	}
 	if strings.Join(fs.reactions[:3], ",") != "+eyes,-eyes,+white_check_mark" {
 		t.Errorf("reactions = %v", fs.reactions)
@@ -265,7 +272,7 @@ func TestDMThreadIsTitledWithItsAgent(t *testing.T) {
 		t.Errorf("titles = %q\n   want %q", fs.titles, want)
 	}
 	// Three agent calls, each set then cleared; "help" never reaches an agent.
-	wantStatus := []string{"D1/1.0 is thinking...", "D1/1.0 "}
+	wantStatus := []string{"D1/1.0 is working on it...", "D1/1.0 "}
 	if len(fs.statuses) != 6 || strings.Join(fs.statuses[:2], "|") != strings.Join(wantStatus, "|") {
 		t.Errorf("statuses = %q, want 3 pairs of %q", fs.statuses, wantStatus)
 	}
@@ -302,7 +309,7 @@ func TestApprovalHelpAndPerUser(t *testing.T) {
 	fk.state = a2atypes.TaskStateInputRequired
 	h.Config.UserIDMode = "perSlackUser"
 	h.Handle(ctx, Inbound{Channel: "D9", ChannelType: "im", User: "U9", Text: "k8s: restart the flaky api", TS: "9.1"})
-	if !strings.Contains(fs.replies[0].text, "waiting for an approval in the kagent UI: http://localhost:8082") {
+	if !strings.Contains(fs.replies[0].text, "waiting for your input. You can answer it in the kagent UI: http://localhost:8082") {
 		t.Errorf("approval note missing: %q", fs.replies[0].text)
 	}
 	if fk.users[0] != "slack:U9" {
@@ -495,7 +502,7 @@ func TestUnreadablePauseLinksTheUI(t *testing.T) {
 	fk.state = a2atypes.TaskStateInputRequired
 	fk.approval = map[string]any{"type": "ask_user_request", "id": "q1"}
 	h.Handle(context.Background(), Inbound{Channel: "D9", ChannelType: "im", User: "U9", Text: "k8s: scale it", TS: "9.1"})
-	if len(fs.replies[0].blocks) != 0 || !strings.Contains(fs.replies[0].text, "waiting for an approval in the kagent UI: http://localhost:8082") {
+	if len(fs.replies[0].blocks) != 0 || !strings.Contains(fs.replies[0].text, "waiting for your input. You can answer it in the kagent UI: http://localhost:8082") {
 		t.Errorf("want the UI link, got %+v", fs.replies[0])
 	}
 }
@@ -749,5 +756,19 @@ func TestApprovalTimingConfig(t *testing.T) {
 		if _, err := ParseConfig([]byte("defaultAgent: kagent/x\n" + bad + "\n")); err == nil {
 			t.Errorf("%q should be rejected", bad)
 		}
+	}
+}
+
+// After a click the run resumes, and the thread shows that it is working.
+func TestDecisionShowsWorkingStatus(t *testing.T) {
+	h, fs, _, act := pausedRun(t)
+	before := len(fs.statuses)
+	h.HandleAction(context.Background(), act)
+	got := fs.statuses[before:]
+	if len(got) != 2 || got[0] != "D9/9.1 is working on it..." || got[1] != "D9/9.1 " {
+		t.Fatalf("statuses after the click = %q", got)
+	}
+	if lines := fs.loading[before]; len(lines) == 0 || lines[0] != "Running the approved call..." {
+		t.Errorf("loading lines = %q", lines)
 	}
 }

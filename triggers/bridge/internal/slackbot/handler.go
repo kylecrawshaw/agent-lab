@@ -37,10 +37,10 @@ type Slack interface {
 	// SetTitle names a thread in the app's assistant pane and its history.
 	// It only works there, so callers treat an error as "not such a thread".
 	SetTitle(ctx context.Context, channel, threadTS, title string) error
-	// SetStatus shows an "is thinking..." spinner under an assistant thread;
-	// an empty status clears it. Like SetTitle it only works in assistant
-	// threads, so callers treat an error as "not such a thread".
-	SetStatus(ctx context.Context, channel, threadTS, status string) error
+	// SetStatus shows a working indicator under a thread, in a DM or a
+	// channel; an empty status clears it. loading, when set, is a list of
+	// lines Slack rotates through while the status shows.
+	SetStatus(ctx context.Context, channel, threadTS, status string, loading []string) error
 	React(ctx context.Context, channel, ts, emoji string, add bool) error
 	// ReplyBlocks posts a Block Kit message in a thread (top level when
 	// threadTS is empty) and returns its ts; text is the fallback shown in
@@ -88,7 +88,10 @@ type Handler struct {
 	// waiting holds the reminder and timeout timers of each pending approval,
 	// by channel/ts of its message. A restart loses them; the buttons still work.
 	waiting map[string]*waiter
-	now     func() time.Time
+	// statusErrs remembers the Slack errors already logged for status and
+	// title calls, so each one is reported once at Warn and not per message.
+	statusErrs map[string]bool
+	now        func() time.Time
 }
 
 var mentionRe = regexp.MustCompile(`<@[A-Z0-9]+>`)
@@ -143,17 +146,15 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 	// it to another agent. Only assistant-pane threads, which are DMs, have a title.
 	if in.ChannelType == "im" && (known == nil || known.agent != agent) {
 		if err := h.Slack.SetTitle(ctx, in.Channel, root, threadTitle(req.Agent, text)); err != nil {
-			h.Log.Debug("thread title", "channel", in.Channel, "error", err)
+			h.slackWarn("thread title", in.Channel, err)
 		}
 	}
 	h.Log.Info("slack message", "agent", agent, "channel", in.Channel, "thread", root, "continuing", req.ContextID != "")
 
-	// Show the spinner while the agent works. Slack also clears it when the
-	// reply is posted; the explicit clear covers the error path.
-	if in.ChannelType == "im" {
-		h.setStatus(ctx, in.Channel, root, "is thinking...")
-		defer h.setStatus(ctx, in.Channel, root, "")
-	}
+	// Show that the agent is working, in DMs and channel threads alike, and
+	// clear it once the reply (or the error) is posted.
+	done := h.working(ctx, in.Channel, root, req.Agent)
+	defer done()
 
 	res, err := h.Send(ctx, h.userID(in.User), req)
 	h.react(ctx, in, "eyes", false)
@@ -190,10 +191,15 @@ func (h *Handler) route(channel, text string, known *thread) (string, string) {
 func (h *Handler) format(agent string, res *a2a.Result) string {
 	body := toMrkdwn(strings.TrimSpace(res.Text))
 	switch res.State {
-	case "TASK_STATE_INPUT_REQUIRED":
-		note := "This run is waiting for an approval"
+	case "TASK_STATE_INPUT_REQUIRED", "TASK_STATE_AUTH_REQUIRED":
+		// A pause the bot cannot show as buttons or a form. The text is the
+		// pause's own description (its questions, or the tools it waits on).
+		note := "The agent is waiting for your input"
+		if res.State == "TASK_STATE_AUTH_REQUIRED" {
+			note = "The agent is waiting for a sign-in"
+		}
 		if h.Config.UIURL != "" {
-			note += " in the kagent UI: " + h.Config.UIURL
+			note += ". You can answer it in the kagent UI: " + h.Config.UIURL
 		}
 		body = strings.TrimSpace(body + "\n\n:raised_hand: " + note + ".")
 	case "TASK_STATE_FAILED", "TASK_STATE_REJECTED", "TASK_STATE_CANCELED":
@@ -229,10 +235,42 @@ func (h *Handler) reply(ctx context.Context, channel, threadTS, text, as string)
 	}
 }
 
-func (h *Handler) setStatus(ctx context.Context, channel, threadTS, status string) {
-	if err := h.Slack.SetStatus(ctx, channel, threadTS, status); err != nil {
-		h.Log.Debug("thread status", "channel", channel, "error", err)
+// statusText is what Slack shows after the app's name while an agent works.
+const statusText = "is working on it..."
+
+// working shows a working status in the thread and returns the function that
+// clears it. The rotating lines name the agent, so a long run reads as alive.
+func (h *Handler) working(ctx context.Context, channel, thread, agent string, lines ...string) func() {
+	if len(lines) == 0 {
+		lines = h.Config.loadingFor(agent)
 	}
+	h.setStatus(ctx, channel, thread, statusText, lines)
+	return func() { h.setStatus(context.WithoutCancel(ctx), channel, thread, "", nil) }
+}
+
+func (h *Handler) setStatus(ctx context.Context, channel, threadTS, status string, loading []string) {
+	if err := h.Slack.SetStatus(ctx, channel, threadTS, status, loading); err != nil {
+		h.slackWarn("thread status", channel, err)
+	}
+}
+
+// slackWarn logs a failed status or title call. The first failure with a
+// given Slack error is a Warn, because it usually means a missing scope or an
+// app made from an older manifest; repeats are Debug.
+func (h *Handler) slackWarn(what, channel string, err error) {
+	h.mu.Lock()
+	if h.statusErrs == nil {
+		h.statusErrs = map[string]bool{}
+	}
+	key := what + ": " + err.Error()
+	seen := h.statusErrs[key]
+	h.statusErrs[key] = true
+	h.mu.Unlock()
+	if seen {
+		h.Log.Debug(what, "channel", channel, "error", err)
+		return
+	}
+	h.Log.Warn(what+" failed; Slack will show no working indicator until this is fixed", "channel", channel, "error", err)
 }
 
 func (h *Handler) react(ctx context.Context, in Inbound, emoji string, add bool) {

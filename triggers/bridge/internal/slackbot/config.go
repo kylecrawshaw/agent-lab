@@ -51,6 +51,10 @@ type Config struct {
 	FallbackOwner   string `json:"-"`
 	// ThreadTTL is how long a thread keeps its Session mapping in memory.
 	ThreadTTL string `json:"threadTTL"`
+	// LoadingMessages are the lines Slack rotates under a thread while an
+	// agent works (at most 10). "{agent}" is replaced with the agent's name.
+	// Empty uses a short default.
+	LoadingMessages []string `json:"loadingMessages"`
 
 	threadTTL      time.Duration
 	approvalRemind time.Duration
@@ -122,6 +126,9 @@ func ParseConfig(raw []byte) (*Config, error) {
 	if c.approvalRemind > 0 && c.approvalExpire > 0 && c.approvalRemind >= c.approvalExpire {
 		return nil, fmt.Errorf("approvalReminderAfter must be shorter than approvalTimeout")
 	}
+	if len(c.LoadingMessages) > 10 {
+		return nil, fmt.Errorf("loadingMessages: Slack shows at most 10, got %d", len(c.LoadingMessages))
+	}
 	c.threadTTL = 24 * time.Hour
 	if c.ThreadTTL != "" {
 		d, err := time.ParseDuration(c.ThreadTTL)
@@ -150,6 +157,22 @@ func splitRef(ref string) (string, string, error) {
 		return "", "", fmt.Errorf("agent %q must be namespace/name", ref)
 	}
 	return ns, name, nil
+}
+
+// defaultLoading is what Slack rotates under a thread while an agent works.
+var defaultLoading = []string{"Asking {agent}...", "{agent} is working on it...", "Still working..."}
+
+// loadingFor returns the rotating status lines for an agent.
+func (c *Config) loadingFor(agent string) []string {
+	lines := c.LoadingMessages
+	if len(lines) == 0 {
+		lines = defaultLoading
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = strings.ReplaceAll(l, "{agent}", agent)
+	}
+	return out
 }
 
 // aliasNames returns the configured aliases, sorted, for the help text.
