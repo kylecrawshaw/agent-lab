@@ -29,7 +29,12 @@ type Inbound struct {
 
 // Slack is the part of the Slack Web API the handler uses.
 type Slack interface {
-	Reply(ctx context.Context, channel, threadTS, text string) error
+	// Reply posts in a thread. A non-empty as is shown as the sender's name
+	// in place of the bot's own (needs the chat:write.customize scope).
+	Reply(ctx context.Context, channel, threadTS, text, as string) error
+	// SetTitle names a thread in the app's assistant pane and its history.
+	// It only works there, so callers treat an error as "not such a thread".
+	SetTitle(ctx context.Context, channel, threadTS, title string) error
 	React(ctx context.Context, channel, ts, emoji string, add bool) error
 }
 
@@ -85,7 +90,7 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 	text := strings.TrimSpace(mentionRe.ReplaceAllString(in.Text, ""))
 	agent, text := h.route(in.Channel, text, known)
 	if text == "" || strings.EqualFold(text, "help") {
-		h.reply(ctx, in.Channel, root, h.help())
+		h.reply(ctx, in.Channel, root, h.help(), "")
 		return
 	}
 
@@ -100,6 +105,13 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 	if known != nil && known.agent == agent {
 		req.ContextID = known.contextID
 	}
+	// Name the thread after the agent when it starts and when an alias hands
+	// it to another agent. Only assistant-pane threads, which are DMs, have a title.
+	if in.ChannelType == "im" && (known == nil || known.agent != agent) {
+		if err := h.Slack.SetTitle(ctx, in.Channel, root, threadTitle(req.Agent, text)); err != nil {
+			h.Log.Debug("thread title", "channel", in.Channel, "error", err)
+		}
+	}
 	h.Log.Info("slack message", "agent", agent, "channel", in.Channel, "thread", root, "continuing", req.ContextID != "")
 
 	res, err := h.Send(ctx, h.userID(in.User), req)
@@ -107,14 +119,14 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 	if err != nil {
 		h.Log.Error("agent call failed", "agent", agent, "error", err)
 		h.react(ctx, in, "x", true)
-		h.reply(ctx, in.Channel, root, fmt.Sprintf(":warning: I couldn't reach `%s`: %s", agent, err))
+		h.reply(ctx, in.Channel, root, fmt.Sprintf(":warning: I couldn't reach `%s`: %s", agent, err), "")
 		return
 	}
 	if res.ContextID != "" {
 		h.remember(key, agent, res.ContextID)
 	}
 	h.react(ctx, in, "white_check_mark", true)
-	h.reply(ctx, in.Channel, root, h.format(agent, res))
+	h.reply(ctx, in.Channel, root, h.format(agent, res), req.Agent)
 }
 
 // route picks the agent: an existing thread keeps its agent, then an
@@ -170,8 +182,8 @@ func (h *Handler) userID(slackUser string) string {
 	return h.Config.UserID
 }
 
-func (h *Handler) reply(ctx context.Context, channel, threadTS, text string) {
-	if err := h.Slack.Reply(ctx, channel, threadTS, text); err != nil {
+func (h *Handler) reply(ctx context.Context, channel, threadTS, text, as string) {
+	if err := h.Slack.Reply(ctx, channel, threadTS, text, as); err != nil {
 		h.Log.Error("post reply", "channel", channel, "error", err)
 	}
 }
@@ -219,6 +231,16 @@ func (h *Handler) remember(key, agent, contextID string) {
 		h.threads = map[string]*thread{}
 	}
 	h.threads[key] = &thread{agent: agent, contextID: contextID, seen: h.now()}
+}
+
+// threadTitle is "agent: start of the question", cut to fit a history list.
+func threadTitle(agent, text string) string {
+	const max = 60
+	q := []rune(strings.Join(strings.Fields(text), " "))
+	if len(q) > max {
+		q = append(q[:max-1], '…')
+	}
+	return agent + ": " + string(q)
 }
 
 // messageID makes Slack's retries idempotent in kagent.

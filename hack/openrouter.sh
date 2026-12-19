@@ -28,7 +28,7 @@ prompt="$*"
 [[ "${prompt}" == "-" ]] && prompt="$(cat)"
 [[ -n "${prompt}" ]] || die "usage: hack/openrouter.sh <prompt...>"
 
-model="${OPENROUTER_MODEL:-anthropic/claude-haiku-5.5}"
+model="${OPENROUTER_MODEL:-anthropic/claude-sonnet-5.5}"
 url="${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}/responses"
 body="$(jq -n --arg model "${model}" --arg input "${prompt}" '{model: $model, input: $input}')"
 

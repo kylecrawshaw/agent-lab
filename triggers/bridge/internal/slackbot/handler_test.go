@@ -19,18 +19,26 @@ import (
 	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/a2a"
 )
 
-type posted struct{ channel, thread, text string }
+type posted struct{ channel, thread, text, as string }
 
 type fakeSlack struct {
 	mu        sync.Mutex
 	replies   []posted
 	reactions []string
+	titles    []string
 }
 
-func (f *fakeSlack) Reply(_ context.Context, channel, threadTS, text string) error {
+func (f *fakeSlack) Reply(_ context.Context, channel, threadTS, text, as string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.replies = append(f.replies, posted{channel, threadTS, text})
+	f.replies = append(f.replies, posted{channel, threadTS, text, as})
+	return nil
+}
+
+func (f *fakeSlack) SetTitle(_ context.Context, channel, threadTS, title string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.titles = append(f.titles, channel+"/"+threadTS+" "+title)
 	return nil
 }
 
@@ -152,8 +160,41 @@ func TestMentionRoutesToConciergeAndThreadContinues(t *testing.T) {
 	if !strings.HasPrefix(fs.replies[0].text, "*Answer* to:") || !strings.HasSuffix(fs.replies[0].text, "_— concierge_") {
 		t.Errorf("reply not converted to mrkdwn / signed: %q", fs.replies[0].text)
 	}
+	if fs.replies[0].as != "concierge" {
+		t.Errorf("reply posted as %q, want the agent's name", fs.replies[0].as)
+	}
+	if len(fs.titles) != 0 {
+		t.Errorf("channel threads have no title, got %v", fs.titles)
+	}
 	if strings.Join(fs.reactions[:3], ",") != "+eyes,-eyes,+white_check_mark" {
 		t.Errorf("reactions = %v", fs.reactions)
+	}
+}
+
+func TestDMThreadIsTitledWithItsAgent(t *testing.T) {
+	h, fs, _ := setup(t)
+	ctx := context.Background()
+	dm := func(text, ts string) {
+		h.Handle(ctx, Inbound{Channel: "D1", ChannelType: "im", User: "U2", Text: text, TS: ts, ThreadTS: "1.0"})
+	}
+	dm("how many PTO days   carry over?", "1.1")
+	dm("and for new hires?", "1.2") // same agent: the title stays
+	dm("finance: "+strings.Repeat("long question ", 10), "1.3")
+	dm("help", "1.4") // answered by the bot itself
+
+	want := []string{
+		"D1/1.0 concierge: how many PTO days carry over?",
+		"D1/1.0 finance-ops: long question long question long question long question lon…",
+	}
+	if strings.Join(fs.titles, "|") != strings.Join(want, "|") {
+		t.Errorf("titles = %q\n   want %q", fs.titles, want)
+	}
+	as := []string{}
+	for _, r := range fs.replies {
+		as = append(as, r.as)
+	}
+	if strings.Join(as, ",") != "concierge,concierge,finance-ops," {
+		t.Errorf("replies posted as %q", as)
 	}
 }
 
