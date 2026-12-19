@@ -51,10 +51,14 @@ type pending struct {
 // approvalBlocks renders a pause for tool approval as text plus Approve and
 // Reject buttons. Every pending call is decided together, so the message lists
 // them all. The caller falls back to the kagent UI link when res.Approval is nil.
-func (h *Handler) approvalBlocks(agent, requester string, res *a2a.Result, handoff bool) (string, []slack.Block) {
+func (h *Handler) approvalBlocks(agent, requester string, res *a2a.Result, handoff bool) (string, []slack.Block, pending) {
 	ap := res.Approval
+	_, name, _ := splitRef(agent)
 	var b strings.Builder
-	b.WriteString(":raised_hand: *Approval needed*")
+	if who := h.Config.approverFor(requester); who != "" {
+		fmt.Fprintf(&b, "<@%s> ", who)
+	}
+	fmt.Fprintf(&b, ":raised_hand: *Approval needed* for `%s`", escape(name))
 	if ap.Subagent != "" {
 		fmt.Fprintf(&b, " (from `%s`)", escape(ap.Subagent))
 	}
@@ -72,7 +76,8 @@ func (h *Handler) approvalBlocks(agent, requester string, res *a2a.Result, hando
 		b.WriteString("\n")
 	}
 	text := clip(strings.TrimSpace(b.String()), maxTextLen)
-	val, _ := json.Marshal(pending{Agent: agent, TaskID: res.TaskID, ContextID: res.ContextID, Requester: requester, ToolIDs: ids, Handoff: handoff})
+	p := pending{Agent: agent, TaskID: res.TaskID, ContextID: res.ContextID, Requester: requester, ToolIDs: ids, Handoff: handoff}
+	val, _ := json.Marshal(p)
 	approve := slack.NewButtonBlockElement(ActionApprove, string(val), slack.NewTextBlockObject(slack.PlainTextType, "Approve", false, false))
 	approve.Style = slack.StylePrimary
 	reject := slack.NewButtonBlockElement(ActionReject, string(val), slack.NewTextBlockObject(slack.PlainTextType, "Reject", false, false))
@@ -80,7 +85,34 @@ func (h *Handler) approvalBlocks(agent, requester string, res *a2a.Result, hando
 	return text, []slack.Block{
 		slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, text, false, false), nil, nil),
 		slack.NewActionBlock("tool_approval", approve, reject),
+	}, p
+}
+
+// postApproval posts the buttons and starts the reminder and timeout timers.
+func (h *Handler) postApproval(ctx context.Context, channel, thread, agent, requester string, res *a2a.Result, handoff bool) error {
+	_, name, _ := splitRef(agent)
+	text, blocks, p := h.approvalBlocks(agent, requester, res, handoff)
+	ts, err := h.Slack.ReplyBlocks(ctx, channel, thread, text, name, blocks)
+	if err != nil {
+		return err
 	}
+	h.watch(ctx, channel, ts, thread, p)
+	return nil
+}
+
+// PresentUnowned posts a run that has no Slack requester (one a webhook or an
+// Event started, say) to the fallback channel. Only the fallback owner may
+// decide it. Without a fallback channel it logs and does nothing, so a pause
+// is never offered to a person who did not start it.
+func (h *Handler) PresentUnowned(ctx context.Context, agent string, res *a2a.Result) {
+	if h.now == nil {
+		h.now = time.Now
+	}
+	if h.Config.FallbackChannel == "" || h.Config.FallbackOwner == "" {
+		h.Log.Warn("approval needed for a run with no Slack requester, and no fallback is configured", "agent", agent, "task_id", res.TaskID, "session_id", res.ContextID)
+		return
+	}
+	h.present(ctx, h.Config.FallbackChannel, "", agent, "", res, false)
 }
 
 // present posts a run's outcome: the approval buttons when it paused on a call
@@ -95,8 +127,7 @@ func (h *Handler) present(ctx context.Context, channel, thread, agent, requester
 		return
 	}
 	if res.State == "TASK_STATE_INPUT_REQUIRED" && res.Approval != nil && res.TaskID != "" {
-		text, blocks := h.approvalBlocks(agent, requester, res, handoff)
-		if err := h.Slack.ReplyBlocks(ctx, channel, thread, text, name, blocks); err != nil {
+		if err := h.postApproval(ctx, channel, thread, agent, requester, res, handoff); err != nil {
 			h.Log.Error("post approval", "channel", channel, "error", err)
 			// Without buttons nobody could answer: say where to approve instead.
 			res.Approval = nil
@@ -140,8 +171,7 @@ func (h *Handler) presentHandoffs(ctx context.Context, channel, thread, requeste
 			res.ContextID = p.ContextID
 		}
 		h.Log.Info("approval for a handed-off run", "agent", agent, "task", res.TaskID)
-		text, blocks := h.approvalBlocks(agent, requester, res, true)
-		if err := h.Slack.ReplyBlocks(ctx, channel, thread, text, name, blocks); err != nil {
+		if err := h.postApproval(ctx, channel, thread, agent, requester, res, true); err != nil {
 			h.Log.Error("post approval", "channel", channel, "error", err)
 			all = false
 		}
@@ -185,25 +215,48 @@ func (h *Handler) HandleAction(ctx context.Context, a Action) {
 	if thread == "" {
 		thread = a.MessageTS
 	}
+	approved := a.ActionID == ActionApprove
 	if !h.Config.canApprove(p.Requester, a.User) {
-		h.reply(ctx, a.Channel, thread, fmt.Sprintf("<@%s> can't decide this one. It needs %s.", a.User, h.Config.approverText(p.Requester)), "")
+		// Forward nothing and leave the buttons: the right person can still click.
+		h.Log.Warn("approval click denied", "user", a.User, "requester", p.Requester, "agent", p.Agent,
+			"session_id", p.ContextID, "task_id", p.TaskID, "decision", decisionWord(approved), "at", h.now().UTC().Format(time.RFC3339))
+		msg := fmt.Sprintf("You can't decide this one. It needs %s.", h.Config.approverText(p.Requester))
+		if err := h.Slack.Ephemeral(ctx, a.Channel, a.User, thread, msg); err != nil {
+			h.Log.Error("post ephemeral refusal", "channel", a.Channel, "error", err)
+		}
 		return
 	}
 	// Two people can click at once, and Slack can redeliver: decide once.
 	if !h.claim("approval/" + a.Channel + "/" + a.MessageTS) {
 		return
 	}
-	approved := a.ActionID == ActionApprove
+	h.stopWaiting(a.Channel + "/" + a.MessageTS)
 	verdict := "Rejected"
+	reason := "Rejected in Slack by " + a.User
+	emoji := "no_entry_sign"
 	if approved {
-		verdict = "Approved"
+		verdict, reason, emoji = "Approved", "", "white_check_mark"
 	}
-	note := fmt.Sprintf(":%s: %s by <@%s>", map[bool]string{true: "white_check_mark", false: "no_entry_sign"}[approved], verdict, a.User)
+	h.decide(ctx, a.Channel, a.MessageTS, thread, p, approved, a.User,
+		fmt.Sprintf(":%s: %s by <@%s>", emoji, verdict, a.User), reason)
+}
+
+func decisionWord(approved bool) string {
+	if approved {
+		return "approved"
+	}
+	return "rejected"
+}
+
+// decide sends a decision for every pending call to the task's own Agent,
+// replaces the buttons with note, and posts what the run does next. by is the
+// Slack user (or "system:timeout") that decided.
+func (h *Handler) decide(ctx context.Context, channel, messageTS, thread string, p pending, approved bool, by, note, reason string) {
 	// Drop the buttons first so the decision cannot be made twice.
-	if err := h.Slack.UpdateMessage(ctx, a.Channel, a.MessageTS, note, []slack.Block{
+	if err := h.Slack.UpdateMessage(ctx, channel, messageTS, note, []slack.Block{
 		slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, note, false, false), nil, nil),
 	}); err != nil {
-		h.Log.Error("update approval message", "channel", a.Channel, "error", err)
+		h.Log.Error("update approval message", "channel", channel, "error", err)
 	}
 
 	ns, name, err := splitRef(p.Agent)
@@ -215,11 +268,13 @@ func (h *Handler) HandleAction(ctx context.Context, a Action) {
 	for _, id := range p.ToolIDs {
 		d := a2a.Decision{ID: id, Approved: approved}
 		if !approved {
-			d.RejectionReason = "Rejected in Slack by " + a.User
+			d.RejectionReason = reason
 		}
 		decisions = append(decisions, d)
 	}
-	h.Log.Info("approval decision", "agent", p.Agent, "task", p.TaskID, "approved", approved, "by", a.User)
+	// The audit record: who decided what, on which Session and task, and when.
+	h.Log.Info("approval decision", "user", by, "requester", p.Requester, "agent", p.Agent,
+		"session_id", p.ContextID, "task_id", p.TaskID, "decision", decisionWord(approved), "at", h.now().UTC().Format(time.RFC3339))
 	// The decision runs as the user who started the run: kagent ties a Session
 	// to its user, and with perSlackUser that is the requester, not the clicker.
 	res, err := h.Respond(ctx, h.userID(p.Requester), a2a.Response{
@@ -227,9 +282,9 @@ func (h *Handler) HandleAction(ctx context.Context, a Action) {
 		Agent:     name,
 		TaskID:    p.TaskID,
 		ContextID: p.ContextID,
-		MessageID: messageID(a.Channel, a.MessageTS+"/"+verdict),
+		MessageID: messageID(channel, messageTS+"/"+decisionWord(approved)),
 		Decisions: decisions,
-		Metadata:  map[string]any{"trigger": "slack", "slackChannel": a.Channel, "slackUser": a.User},
+		Metadata:  map[string]any{"trigger": "slack", "slackChannel": channel, "slackUser": by},
 	})
 	if err != nil {
 		h.Log.Error("approval response failed", "agent", p.Agent, "error", err)
@@ -237,21 +292,135 @@ func (h *Handler) HandleAction(ctx context.Context, a Action) {
 		if h.Config.UIURL != "" {
 			msg += "\nYou can still decide it in the kagent UI: " + h.Config.UIURL
 		}
-		h.reply(ctx, a.Channel, thread, msg, "")
+		h.reply(ctx, channel, thread, msg, "")
 		return
 	}
 	// A handed-off run is not the thread's Session: follow-ups still go to
 	// the agent the thread belongs to.
 	if res.ContextID != "" && !p.Handoff {
-		h.remember(a.Channel+"/"+thread, p.Agent, res.ContextID)
+		h.remember(channel+"/"+thread, p.Agent, res.ContextID)
 	}
-	h.present(ctx, a.Channel, thread, p.Agent, p.Requester, res, p.Handoff)
+	h.present(ctx, channel, thread, p.Agent, p.Requester, res, p.Handoff)
+}
+
+// waiter holds the timers of one pending approval.
+type waiter struct{ remind, expire *time.Timer }
+
+// watch starts the reminder and timeout timers for the approval message ts.
+func (h *Handler) watch(ctx context.Context, channel, ts, thread string, p pending) {
+	remind, expire := h.Config.approvalRemind, h.Config.approvalExpire
+	if ts == "" || (remind <= 0 && expire <= 0) {
+		return
+	}
+	if thread == "" {
+		thread = ts
+	}
+	ctx = context.WithoutCancel(ctx) // the timers outlive the event that posted the buttons
+	key := channel + "/" + ts
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.waiting == nil {
+		h.waiting = map[string]*waiter{}
+	}
+	w := &waiter{}
+	h.waiting[key] = w
+	if remind > 0 {
+		w.remind = time.AfterFunc(remind, func() { h.remind(ctx, key, channel, thread, p) })
+	}
+	if expire > 0 {
+		w.expire = time.AfterFunc(expire, func() { h.expire(ctx, key, channel, ts, thread, p) })
+	}
+}
+
+// stopWaiting cancels the timers and reports whether the approval was still waiting.
+func (h *Handler) stopWaiting(key string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	w, ok := h.waiting[key]
+	if !ok {
+		return false
+	}
+	delete(h.waiting, key)
+	if w.remind != nil {
+		w.remind.Stop()
+	}
+	if w.expire != nil {
+		w.expire.Stop()
+	}
+	return true
+}
+
+func (h *Handler) isWaiting(key string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, ok := h.waiting[key]
+	return ok
+}
+
+// stillPaused asks kagent whether the task still waits for approval, as it
+// would not after a decision in the kagent UI. It assumes so when it cannot tell.
+func (h *Handler) stillPaused(ctx context.Context, p pending) bool {
+	ns, name, err := splitRef(p.Agent)
+	if h.Task == nil || err != nil {
+		return true
+	}
+	res, err := h.Task(ctx, h.userID(p.Requester), ns, name, p.TaskID)
+	if err != nil {
+		return true
+	}
+	return res.State == "TASK_STATE_INPUT_REQUIRED"
+}
+
+// remind nudges the person who may decide, in the approval's thread.
+func (h *Handler) remind(ctx context.Context, key, channel, thread string, p pending) {
+	if !h.isWaiting(key) || !h.stillPaused(ctx, p) {
+		return
+	}
+	msg := fmt.Sprintf(":hourglass_flowing_sand: Still waiting for an approval on `%s`.", p.Agent)
+	if who := h.Config.approverFor(p.Requester); who != "" {
+		msg = "<@" + who + "> " + msg
+	}
+	if d := h.Config.approvalExpire; d > 0 {
+		msg += fmt.Sprintf(" It is rejected if nobody decides within %s of being posted.", d)
+	}
+	h.Log.Info("approval reminder", "requester", p.Requester, "agent", p.Agent, "session_id", p.ContextID, "task_id", p.TaskID)
+	h.reply(ctx, channel, thread, msg, "")
+}
+
+// expire rejects an approval nobody answered, so the run does not hang.
+func (h *Handler) expire(ctx context.Context, key, channel, ts, thread string, p pending) {
+	if !h.stopWaiting(key) || !h.claim("approval/"+key) {
+		return // a click got there first
+	}
+	if !h.stillPaused(ctx, p) {
+		note := ":information_source: Decided elsewhere (the kagent UI)."
+		_ = h.Slack.UpdateMessage(ctx, channel, ts, note, []slack.Block{
+			slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, note, false, false), nil, nil),
+		})
+		return
+	}
+	h.decide(ctx, channel, ts, thread, p, false, "system:timeout",
+		fmt.Sprintf(":hourglass: Rejected: nobody decided within %s.", h.Config.approvalExpire),
+		fmt.Sprintf("Nobody approved it in Slack within %s", h.Config.approvalExpire))
+}
+
+// approverFor is who is asked to decide a run: its requester, or for a run
+// with none the configured fallback owner.
+func (c *Config) approverFor(requester string) string {
+	if requester != "" {
+		return requester
+	}
+	return c.FallbackOwner
 }
 
 // canApprove reports whether clicker may decide a run that requester started.
+// A run with no requester can only be decided by the fallback owner.
 func (c *Config) canApprove(requester, clicker string) bool {
 	if clicker == "" {
 		return false
+	}
+	if requester == "" {
+		return c.FallbackOwner != "" && clicker == c.FallbackOwner
 	}
 	if clicker == requester && (c.RequesterCanApprove == nil || *c.RequesterCanApprove) {
 		return true
@@ -265,6 +434,12 @@ func (c *Config) canApprove(requester, clicker string) bool {
 }
 
 func (c *Config) approverText(requester string) string {
+	if requester == "" {
+		if c.FallbackOwner == "" {
+			return "the approval owner, and none is configured"
+		}
+		return "<@" + c.FallbackOwner + ">, the approval owner"
+	}
 	var who []string
 	if c.RequesterCanApprove == nil || *c.RequesterCanApprove {
 		who = append(who, fmt.Sprintf("<@%s>, who asked", requester))
@@ -281,7 +456,7 @@ func (c *Config) approverText(requester string) string {
 }
 
 // compactJSON renders v on one line and leaves <, > and & as they are, for
-// escape to handle; json.Marshal would turn them into \u003c and so on.
+// escape to handle; json.Marshal would turn them into < and so on.
 func compactJSON(v any) string {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)

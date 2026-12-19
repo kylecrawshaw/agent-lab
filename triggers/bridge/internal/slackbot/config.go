@@ -38,10 +38,23 @@ type Config struct {
 	// RequesterCanApprove lets the person who started a run decide its tool
 	// calls (default true). Set it to false to require one of Approvers.
 	RequesterCanApprove *bool `json:"requesterCanApprove"`
+	// ApprovalReminderAfter is how long a pending approval waits before the
+	// bot reminds whoever may decide it, in the thread. Empty turns it off.
+	ApprovalReminderAfter string `json:"approvalReminderAfter"`
+	// ApprovalTimeout is how long a pending approval waits before the bot
+	// rejects it (fail closed) and removes the buttons. Empty turns it off.
+	ApprovalTimeout string `json:"approvalTimeout"`
+	// FallbackChannel and FallbackOwner take approvals for runs with no Slack
+	// requester. Only FallbackOwner may decide those. The slack-bot binary
+	// sets them from SLACK_APPROVAL_FALLBACK_CHANNEL and _OWNER.
+	FallbackChannel string `json:"-"`
+	FallbackOwner   string `json:"-"`
 	// ThreadTTL is how long a thread keeps its Session mapping in memory.
 	ThreadTTL string `json:"threadTTL"`
 
-	threadTTL time.Duration
+	threadTTL      time.Duration
+	approvalRemind time.Duration
+	approvalExpire time.Duration
 }
 
 // LoadConfig reads and validates the file at path.
@@ -99,6 +112,16 @@ func ParseConfig(raw []byte) (*Config, error) {
 	if c.RequesterCanApprove != nil && !*c.RequesterCanApprove && len(c.Approvers) == 0 {
 		return nil, fmt.Errorf("requesterCanApprove: false needs at least one approver")
 	}
+	var err error
+	if c.approvalRemind, err = parseOptionalDuration(c.ApprovalReminderAfter); err != nil {
+		return nil, fmt.Errorf("approvalReminderAfter: %w", err)
+	}
+	if c.approvalExpire, err = parseOptionalDuration(c.ApprovalTimeout); err != nil {
+		return nil, fmt.Errorf("approvalTimeout: %w", err)
+	}
+	if c.approvalRemind > 0 && c.approvalExpire > 0 && c.approvalRemind >= c.approvalExpire {
+		return nil, fmt.Errorf("approvalReminderAfter must be shorter than approvalTimeout")
+	}
 	c.threadTTL = 24 * time.Hour
 	if c.ThreadTTL != "" {
 		d, err := time.ParseDuration(c.ThreadTTL)
@@ -108,6 +131,17 @@ func ParseConfig(raw []byte) (*Config, error) {
 		c.threadTTL = d
 	}
 	return &c, nil
+}
+
+func parseOptionalDuration(s string) (time.Duration, error) {
+	if s == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err == nil && d < 0 {
+		err = fmt.Errorf("must not be negative")
+	}
+	return d, err
 }
 
 func splitRef(ref string) (string, string, error) {

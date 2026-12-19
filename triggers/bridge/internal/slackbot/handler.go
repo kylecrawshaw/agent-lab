@@ -42,9 +42,12 @@ type Slack interface {
 	// threads, so callers treat an error as "not such a thread".
 	SetStatus(ctx context.Context, channel, threadTS, status string) error
 	React(ctx context.Context, channel, ts, emoji string, add bool) error
-	// ReplyBlocks posts a Block Kit message in a thread; text is the fallback
-	// shown in notifications.
-	ReplyBlocks(ctx context.Context, channel, threadTS, text, as string, blocks []slack.Block) error
+	// ReplyBlocks posts a Block Kit message in a thread (top level when
+	// threadTS is empty) and returns its ts; text is the fallback shown in
+	// notifications.
+	ReplyBlocks(ctx context.Context, channel, threadTS, text, as string, blocks []slack.Block) (string, error)
+	// Ephemeral posts a message that only user can see.
+	Ephemeral(ctx context.Context, channel, user, threadTS, text string) error
 	// UpdateMessage replaces a message the bot posted.
 	UpdateMessage(ctx context.Context, channel, ts, text string, blocks []slack.Block) error
 }
@@ -82,7 +85,10 @@ type Handler struct {
 	// continues it by id alone.
 	handoffs map[string]string
 	handled  map[string]time.Time
-	now      func() time.Time
+	// waiting holds the reminder and timeout timers of each pending approval,
+	// by channel/ts of its message. A restart loses them; the buttons still work.
+	waiting map[string]*waiter
+	now     func() time.Time
 }
 
 var mentionRe = regexp.MustCompile(`<@[A-Z0-9]+>`)
