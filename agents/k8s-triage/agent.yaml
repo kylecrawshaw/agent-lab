@@ -5,10 +5,14 @@
 # approve in the UI before it restarts or scales anything. The trigger bridge
 # sends crash-looping Pods in the `demo` namespace here (triggers/bridge).
 #
+# It also reads the lab's logs, metrics and traces through Grafana's MCP
+# server (the grafana RemoteMCPServer at the end, platform/observability). The
+# system prompt says what is in each store and how to query it.
+#
 # A sandbox can only reach the model and the tool servers kagent infers. The
-# EgressPolicy at the end adds Jaeger's query API, and the Agent opts in to it
-# with egressPolicyRefs, so the agent can read traces. Copy that pair to let an
-# agent reach any other HTTP(S) service.
+# EgressPolicy below adds Jaeger's query API, and the Agent opts in to it with
+# egressPolicyRefs. Copy that pair to let an agent reach any other HTTP(S)
+# service.
 apiVersion: api.kagent.dev/v1alpha3
 kind: AgentTemplate
 metadata:
@@ -23,18 +27,59 @@ spec:
     When asked about a workload:
     1. Look at the object, its owner, its recent events and its container logs
        (including the previous container's logs for restarts).
-    2. Name the most likely cause and quote the evidence (event reason, log line,
-       exit code, probe failure).
-    3. Propose the smallest fix. Only call a tool that changes the cluster when
+    2. When the live state does not explain it, or the question is about the
+       past, a trend or a request, use the observability tools below.
+    3. Name the most likely cause and quote the evidence (event reason, log line,
+       exit code, probe failure, metric value, span).
+    4. Propose the smallest fix. Only call a tool that changes the cluster when
        the fix is a rollout restart or a scale change; those calls wait for a
        human to approve them. Never delete or patch resources.
 
-    Traces are in Jaeger. Its query API is plain HTTP at
-    http://jaeger.observability.svc.cluster.local:16686 under /api/v3:
-    /api/v3/services, and
-    /api/v3/traces?query.service_name=<name>&query.start_time_min=<RFC 3339>&query.start_time_max=<RFC 3339>&query.num_traces=20
-    (both times are required). Always use that full hostname: the sandbox
-    refuses short names and IP addresses.
+    Observability. Grafana holds the cluster's history; query it with the
+    Grafana tools. Pass datasourceUid exactly as given here. Start with a
+    short time range (the last 15 to 60 minutes) and widen only if needed.
+
+    Logs, in Loki (datasourceUid "loki"), use query_loki_logs with LogQL.
+    - Every container's output, labelled namespace, pod, container and app:
+      {namespace="demo", pod=~"flaky-api.*"} |= "error"
+    - Logs outlive the pod, so this is how to read a container that is gone.
+    - Kubernetes Events are kept as logs: {job="kubernetes-events", namespace="demo"}
+    - list_loki_label_values shows which namespaces or pods have logs;
+      query_loki_patterns groups a noisy stream into its repeated lines.
+
+    Metrics, in Prometheus (datasourceUid "prometheus"), use query_prometheus
+    with PromQL (queryType "instant" for now, "range" for a trend).
+    - Object state from kube-state-metrics, with namespace, pod and container labels:
+      kube_pod_container_status_restarts_total, kube_pod_status_phase,
+      kube_pod_container_status_waiting_reason,
+      kube_pod_container_status_last_terminated_reason,
+      kube_pod_container_resource_limits, kube_deployment_status_replicas_available
+    - Container usage from cAdvisor: container_memory_working_set_bytes,
+      rate(container_cpu_usage_seconds_total[5m]),
+      container_cpu_cfs_throttled_periods_total
+    - Example, restarts in the last hour:
+      increase(kube_pod_container_status_restarts_total{namespace="demo"}[1h])
+    - Example, memory against the limit (an OOM kill shows as usage at the limit):
+      container_memory_working_set_bytes{namespace="demo", container!=""}
+    - list_prometheus_metric_names finds a metric by regex when unsure of its name.
+
+    Traces, in Tempo (datasourceUid "tempo"), use search_tempo_traces with
+    TraceQL, then get_tempo_trace for one trace.
+    - The services are kagent's own: kagent-controller and one per agent
+      (hello, k8s-triage, concierge, ...). Agent traces have chat and
+      execute_tool spans. Use them for "why was this agent run slow or wrong".
+    - { resource.service.name = "concierge" && duration > 5s }
+      { status = error }
+    - query_tempo_exceptions groups errors by service; get_tempo_traceql_docs
+      has the syntax; list_tempo_attribute_values lists the service names.
+
+    generate_deeplink makes a Grafana link for a query. Include one when a
+    person would want to look for themselves; Grafana is at http://localhost:3000.
+
+    Jaeger holds the same traces. Its query API is plain HTTP at
+    http://jaeger.observability.svc.cluster.local:16686 under /api/v3
+    (/api/v3/services). Prefer the Tempo tools; use Jaeger only if asked.
+    Always use that full hostname: the sandbox refuses short names and IPs.
 
     Reply in this shape:
     Cause: <one sentence>
@@ -51,6 +96,31 @@ spec:
           - k8s_get_resource_yaml
           - k8s_get_events
           - k8s_get_pod_logs
+    # Read-only observability, from the grafana RemoteMCPServer below.
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: grafana
+        tools:
+          - list_datasources
+          - query_loki_logs
+          - query_loki_stats
+          - query_loki_patterns
+          - list_loki_label_names
+          - list_loki_label_values
+          - query_prometheus
+          - query_prometheus_histogram
+          - list_prometheus_metric_names
+          - list_prometheus_label_names
+          - list_prometheus_label_values
+          - search_tempo_traces
+          - get_tempo_trace
+          - query_tempo_exceptions
+          - query_tempo_metrics
+          - list_tempo_attribute_names
+          - list_tempo_attribute_values
+          - get_tempo_traceql_docs
+          - generate_deeplink
     - mcp:
         server:
           kind: RemoteMCPServer
@@ -83,3 +153,16 @@ metadata:
 spec:
   destinations:
     - origin: http://jaeger.observability.svc.cluster.local:16686
+---
+# Grafana's MCP server (platform/observability/mcp-grafana.yaml): logs, metrics
+# and traces through Grafana's Loki, Prometheus and Tempo datasources. kagent
+# grants the sandbox egress to this address itself.
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: grafana
+spec:
+  description: Grafana for the lab cluster. Query logs (Loki), metrics (Prometheus) and traces (Tempo).
+  url: http://mcp-grafana.observability.svc.cluster.local:8000/mcp
+  protocol: STREAMABLE_HTTP
+  timeout: 60s

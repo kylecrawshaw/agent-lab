@@ -1,0 +1,16 @@
+# Observability for the lab: the Grafana stack (logs, metrics, traces), the
+# collector that fills it, the MCP server agents query it through, and Jaeger.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - jaeger.yaml
+  - lgtm.yaml
+  - alloy.yaml
+  - kube-state-metrics.yaml
+  - mcp-grafana.yaml
+configMapGenerator:
+  # Hashed name: saving config.alloy rolls the Alloy pod.
+  - name: alloy
+    namespace: observability
+    files:
+      - config.alloy

@@ -9,7 +9,10 @@
 #   cluster      checks the minikube node (Kubernetes 1.37, proxy ARP)
 #   kagent       kagent 1.0 + Agent Substrate, installed by the kagent CLI
 #   kagent-ui / kagent-api   port-forwards to the UI and the A2A/gRPC API
-#   jaeger       OTLP endpoint and trace UI
+#   lgtm         Grafana with Loki (logs), Tempo (traces) and Prometheus (metrics)
+#   alloy        collects logs, metrics and traces into lgtm (and traces into Jaeger)
+#   kube-state-metrics / mcp-grafana   object-state metrics; Grafana's MCP server for agents
+#   jaeger       a second trace UI
 #   agents       example Agents (agents/), then agents-ready waits for them
 #   trigger-bridge   Kubernetes Events and webhooks -> agent runs
 #   registry / skills   the minikube registry and the skills library in it
@@ -28,6 +31,7 @@ NS = os.getenv('KAGENT_NAMESPACE', 'kagent')
 UI_PORT = os.getenv('KAGENT_UI_PORT', '8082')
 API_PORT = os.getenv('KAGENT_API_PORT', '8083')
 JAEGER_PORT = os.getenv('JAEGER_UI_PORT', '16686')
+GRAFANA_PORT = os.getenv('GRAFANA_PORT', '3000')
 BRIDGE_PORT = os.getenv('BRIDGE_PORT', '8090')
 REGISTRY_PORT = os.getenv('REGISTRY_PORT', '5000')
 KB_PORT = os.getenv('COMPANY_KB_PORT', '8091')
@@ -117,12 +121,35 @@ local_resource(
 
 # --- observability -----------------------------------------------------------
 
-k8s_yaml('platform/observability/jaeger.yaml')
+# The Grafana stack (platform/observability): Alloy collects logs, metrics and
+# traces into the lgtm pod; agents query it through mcp-grafana.
+observability_yaml = kustomize('platform/observability')
+k8s_yaml(observability_yaml)
+k8s_resource(
+    'lgtm',
+    objects=['observability:namespace'],
+    port_forwards=['%s:3000' % GRAFANA_PORT],
+    resource_deps=['cluster'],
+    links=[link('http://localhost:%s/explore' % GRAFANA_PORT, 'Grafana (logs, metrics, traces)')],
+    labels=['observability'],
+)
+k8s_resource(
+    'kube-state-metrics',
+    objects=['kube-state-metrics:serviceaccount:observability', 'kube-state-metrics:clusterrole', 'kube-state-metrics:clusterrolebinding'],
+    resource_deps=['lgtm'],
+    labels=['observability'],
+)
+k8s_resource(
+    'alloy',
+    objects=[o for o in objects_of(observability_yaml, skip_kinds=('Deployment', 'Service', 'Namespace')) if o.startswith('alloy')],
+    resource_deps=['lgtm', 'kube-state-metrics', 'jaeger'],
+    labels=['observability'],
+)
+k8s_resource('mcp-grafana', resource_deps=['lgtm'], labels=['observability'])
 k8s_resource(
     'jaeger',
-    objects=['observability:namespace'],
     port_forwards=['%s:16686' % JAEGER_PORT],
-    resource_deps=['cluster'],
+    resource_deps=['lgtm'],
     links=[link('http://localhost:%s' % JAEGER_PORT, 'Jaeger traces')],
     labels=['observability'],
 )
@@ -134,7 +161,7 @@ k8s_resource(
     new_name='agents',
     objects=[
         'hello:agenttemplate', 'hello:agent',
-        'k8s-triage:agenttemplate', 'k8s-triage:agent', 'jaeger-query:egresspolicy',
+        'k8s-triage:agenttemplate', 'k8s-triage:agent', 'jaeger-query:egresspolicy', 'grafana:remotemcpserver',
         'incident-report:agenttemplate', 'incident-report:agent',
     ],
     resource_deps=['kagent'],

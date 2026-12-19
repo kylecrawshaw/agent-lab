@@ -1,0 +1,157 @@
+// Grafana Alloy: the one collector for the lab. It gathers
+//   logs     every container's output and the cluster's Events  -> Loki
+//   metrics  container CPU/memory (cAdvisor) and object state
+//            (kube-state-metrics)                                -> Prometheus
+//   traces   OTLP from kagent and the agent runtimes            -> Tempo and Jaeger
+// and sends them to the lgtm pod. Saving this file rolls Alloy.
+
+// --- logs -------------------------------------------------------------------
+
+discovery.kubernetes "pods" {
+  role = "pod"
+}
+
+// The labels a LogQL query selects on: {namespace="demo", pod="flaky-api-..."}.
+discovery.relabel "pod_logs" {
+  targets = discovery.kubernetes.pods.targets
+
+  rule {
+    source_labels = ["__meta_kubernetes_namespace"]
+    target_label  = "namespace"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_name"]
+    target_label  = "pod"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_name"]
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+    target_label  = "app"
+  }
+}
+
+// Tails logs through the Kubernetes API, so Alloy needs no host mounts.
+loki.source.kubernetes "pods" {
+  targets    = discovery.relabel.pod_logs.output
+  forward_to = [loki.write.lgtm.receiver]
+}
+
+// Kubernetes Events as log lines: {job="kubernetes-events", namespace="demo"}.
+loki.source.kubernetes_events "events" {
+  job_name   = "kubernetes-events"
+  log_format = "logfmt"
+  forward_to = [loki.write.lgtm.receiver]
+}
+
+loki.write "lgtm" {
+  endpoint {
+    url = "http://lgtm.observability.svc.cluster.local:3100/loki/api/v1/push"
+  }
+}
+
+// --- metrics ----------------------------------------------------------------
+
+discovery.kubernetes "nodes" {
+  role = "node"
+}
+
+// Reach each kubelet's cAdvisor through the API server, which works the same
+// on any cluster and needs only the nodes/proxy permission.
+discovery.relabel "cadvisor" {
+  targets = discovery.kubernetes.nodes.targets
+
+  rule {
+    target_label = "__address__"
+    replacement  = "kubernetes.default.svc.cluster.local:443"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_node_name"]
+    regex         = "(.+)"
+    target_label  = "__metrics_path__"
+    replacement   = "/api/v1/nodes/$1/proxy/metrics/cadvisor"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_node_name"]
+    target_label  = "node"
+  }
+}
+
+prometheus.scrape "cadvisor" {
+  job_name          = "cadvisor"
+  targets           = discovery.relabel.cadvisor.output
+  scheme            = "https"
+  scrape_interval   = "30s"
+  bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+
+  tls_config {
+    ca_file = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+  }
+  forward_to = [prometheus.remote_write.lgtm.receiver]
+}
+
+prometheus.scrape "kube_state_metrics" {
+  job_name        = "kube-state-metrics"
+  targets         = [{"__address__" = "kube-state-metrics.observability.svc.cluster.local:8080"}]
+  scrape_interval = "30s"
+  forward_to      = [prometheus.remote_write.lgtm.receiver]
+}
+
+prometheus.remote_write "lgtm" {
+  endpoint {
+    url = "http://lgtm.observability.svc.cluster.local:9090/api/v1/write"
+  }
+}
+
+// --- traces (and any OTLP metrics or logs) -----------------------------------
+
+// kagent's controller and every agent runtime send OTLP here
+// (platform/kagent/values.yaml). Traces go to Tempo and to Jaeger.
+otelcol.receiver.otlp "in" {
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  output {
+    traces  = [otelcol.processor.batch.default.input]
+    metrics = [otelcol.exporter.otlp.lgtm.input]
+    logs    = [otelcol.exporter.otlp.lgtm.input]
+  }
+}
+
+otelcol.processor.batch "default" {
+  output {
+    traces = [otelcol.exporter.otlp.lgtm.input, otelcol.exporter.otlp.jaeger.input]
+  }
+}
+
+otelcol.exporter.otlp "lgtm" {
+  client {
+    endpoint = "lgtm.observability.svc.cluster.local:4317"
+
+    tls {
+      insecure = true
+    }
+  }
+}
+
+otelcol.exporter.otlp "jaeger" {
+  client {
+    endpoint = "jaeger.observability.svc.cluster.local:4317"
+
+    tls {
+      insecure = true
+    }
+  }
+}
