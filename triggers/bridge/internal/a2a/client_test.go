@@ -106,15 +106,21 @@ func (p *pausedAgent) SendMessage(_ context.Context, req *a2a.SendMessageRequest
 	defer p.mu.Unlock()
 	p.calls = append(p.calls, req)
 	if req.Message.TaskID != "" {
-		return &a2a.Task{ID: req.Message.TaskID, ContextID: req.Message.ContextID,
+		return &a2a.Task{
+			ID:        req.Message.TaskID,
+			ContextID: req.Message.ContextID,
 			Status:    a2a.TaskStatus{State: a2a.TaskStateCompleted},
-			Artifacts: []*a2a.Artifact{{Parts: a2a.ContentParts{a2a.NewTextPart("done")}}}}, nil
+			Artifacts: []*a2a.Artifact{{Parts: a2a.ContentParts{a2a.NewTextPart("done")}}},
+		}, nil
 	}
 	status := a2a.NewMessage(a2a.MessageRoleAgent, a2a.NewTextPart("Allow these calls? (deploy)"))
 	status.Extensions = []string{HITLExtensionURI}
 	status.Metadata = p.payload
-	return &a2a.Task{ID: "task-9", ContextID: "ctx-9",
-		Status: a2a.TaskStatus{State: a2a.TaskStateInputRequired, Message: status}}, nil
+	return &a2a.Task{
+		ID:        "task-9",
+		ContextID: "ctx-9",
+		Status:    a2a.TaskStatus{State: a2a.TaskStateInputRequired, Message: status},
+	}, nil
 }
 
 func TestApprovalRoundTrip(t *testing.T) {
@@ -198,9 +204,11 @@ func TestParseApprovalFallsBack(t *testing.T) {
 			t.Errorf("%s: want nil, got %#v", name, got)
 		}
 	}
-	nested := parseApproval(msg(map[string]any{"type": "tool_approval_request",
-		"tools": []any{map[string]any{"id": "parent", "name": "call_subagent"}},
-		"nested": map[string]any{"subagent_name": "k8s", "tools": []any{map[string]any{"id": "child", "name": "k8s_scale"}}}}))
+	nested := parseApproval(msg(map[string]any{
+		"type":   "tool_approval_request",
+		"tools":  []any{map[string]any{"id": "parent", "name": "call_subagent"}},
+		"nested": map[string]any{"subagent_name": "k8s", "tools": []any{map[string]any{"id": "child", "name": "k8s_scale"}}},
+	}))
 	if nested == nil || nested.Subagent != "k8s" || len(nested.Tools) != 1 || nested.Tools[0].ID != "child" {
 		t.Errorf("nested = %#v", nested)
 	}

@@ -150,7 +150,10 @@ func (h *Handler) HandleAction(ctx context.Context, a Action) {
 	// The decision runs as the user who started the run: kagent ties a Session
 	// to its user, and with perSlackUser that is the requester, not the clicker.
 	res, err := h.Respond(ctx, h.userID(p.Requester), a2a.Response{
-		Namespace: ns, Agent: name, TaskID: p.TaskID, ContextID: p.ContextID,
+		Namespace: ns,
+		Agent:     name,
+		TaskID:    p.TaskID,
+		ContextID: p.ContextID,
 		MessageID: messageID(a.Channel, a.MessageTS+"/"+verdict),
 		Decisions: decisions,
 		Metadata:  map[string]any{"trigger": "slack", "slackChannel": a.Channel, "slackUser": a.User},
