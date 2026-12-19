@@ -1,0 +1,15 @@
+# kagent CLI configuration for `kagent install` (hack/kagent-install.sh).
+# Paths in valuesFiles are relative to this file. The CLI rejects unknown keys.
+install:
+  # hack/kagent-install.sh passes --provider from MODEL_PROVIDER in .env,
+  # which overrides this.
+  defaultModelProvider: OpenAI
+  kagent:
+    # Chart oci://ghcr.io/kagent-dev/kagent/helm/kagent (and kagent-crds).
+    version: 1.0.2
+    valuesFiles: [values.yaml]
+  substrate:
+    # Charts oci://ghcr.io/kagent-dev/substrate/helm/{substrate,substrate-crds,
+    # substrate-atelet,substrate-podcert} and the ateworker-gvisor image.
+    # kagent 1.0.2 is built against Substrate 1.0.0.
+    version: 1.0.0

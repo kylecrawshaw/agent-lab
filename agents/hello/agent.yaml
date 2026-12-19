@@ -1,0 +1,28 @@
+# The smallest useful Agent: one AgentTemplate (portable behavior) and one
+# Agent (that behavior bound to a Harness, which runs it on Agent Substrate).
+# Use it to check the install end to end: `make invoke AGENT=hello`.
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: hello
+spec:
+  description: Answers questions in plain language. No tools.
+  # Created by the kagent install from providers.default (see platform/kagent).
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    You are a friendly assistant running inside a local Kubernetes lab.
+    Answer briefly. If you are asked what you are, say that you are a kagent
+    Agent running in an Agent Substrate sandbox on minikube.
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: hello
+spec:
+  template:
+    ref:
+      name: hello
+  # kagent-default is created by the install (substrateWorkerPool + harnesses).
+  harnessRef:
+    name: kagent-default

@@ -1,0 +1,50 @@
+# A workload that fails on purpose, to fire the crashloop-triage rule in
+# triggers/bridge/deploy/rules.yaml. Start it from the Tilt UI (flaky-api) or
+# with `make demo-crash`; remove it with `make demo-clean`.
+#
+# It exits because DATABASE_URL points at a Service that does not exist, which
+# is the kind of cause the k8s-triage agent should find from the logs.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flaky-api
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: flaky-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: flaky-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: flaky-api
+    spec:
+      containers:
+        - name: api
+          image: busybox:1.37
+          env:
+            - name: DATABASE_URL
+              value: postgres://orders-db.demo.svc.cluster.local:5432/orders
+          command:
+            - sh
+            - -c
+            - |
+              echo "flaky-api starting, connecting to ${DATABASE_URL}"
+              if ! nslookup orders-db.demo.svc.cluster.local >/dev/null 2>&1; then
+                echo "FATAL: cannot resolve orders-db.demo.svc.cluster.local: no such host" >&2
+                exit 1
+              fi
+              echo "connected"; sleep 3600
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi

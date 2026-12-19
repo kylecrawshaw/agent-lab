@@ -1,0 +1,58 @@
+# Overrides for the kagent chart, layered on the CLI's own defaults
+# (Substrate endpoints, the kagent-default WorkerPool and Harnesses).
+# Edit and save: Tilt re-runs the install, which is a helm upgrade.
+
+# The chart ships a set of ready-made agents. This lab keeps only k8s-agent as
+# a reference and defines its own in agents/. Each agent is compiled and
+# prepared on Substrate, so fewer agents means a faster, lighter minikube.
+k8s-agent:
+  enabled: true
+kgateway-agent:
+  enabled: false
+istio-agent:
+  enabled: false
+promql-agent:
+  enabled: false
+observability-agent:
+  enabled: false
+argo-rollouts-agent:
+  enabled: false
+helm-agent:
+  enabled: false
+cilium-policy-agent:
+  enabled: false
+cilium-manager-agent:
+  enabled: false
+cilium-debug-agent:
+  enabled: false
+
+# Uncomment to choose the model for the default ModelConfig.
+# providers:
+#   openAI:
+#     model: gpt-5-mini
+#   anthropic:
+#     model: claude-haiku-4-5
+
+config:
+  # OpenTelemetry traces from the kagent controller (A2A gateway, sessions,
+  # Substrate calls) to the in-cluster Jaeger in platform/observability.
+  telemetry:
+    traces:
+      endpoint: http://jaeger.observability.svc.cluster.local:4317
+      protocol: grpc
+    resourceAttributes:
+      deployment.environment: minikube
+  # Defaults for every agent runtime in a Substrate sandbox: chat and
+  # execute_tool spans with GenAI attributes. kagent adds the egress grant for
+  # this endpoint itself. Use the full DNS name; short names are refused from
+  # inside the sandbox.
+  runtimeDefaults:
+    telemetry:
+      traces:
+        endpoint: http://jaeger.observability.svc.cluster.local:4317
+        protocol: grpc
+      # Record prompts and model output on spans. Handy in a lab; turn it off
+      # before you point real data at this.
+      captureContent: true
+      resourceAttributes:
+        deployment.environment: minikube

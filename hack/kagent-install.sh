@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Install or upgrade kagent and Agent Substrate with the pinned kagent CLI.
+#
+# `kagent install` is the documented local path for kagent 1.0. It installs six
+# Helm releases (kagent-crds, substrate-crds, substrate-podcert,
+# substrate-atelet, substrate, kagent), creates Substrate's CA and JWT pools,
+# and deploys a development PostgreSQL. Every step is an upgrade-or-install, so
+# re-running this script is safe and is how Tilt applies changes to
+# platform/kagent/*.yaml.
+set -euo pipefail
+source "$(dirname "$0")/lib.sh"
+need kagent helm kubectl jq
+
+got="$(kagent version 2>/dev/null | jq -r '.kagent_version // empty' || true)"
+if [[ "${got}" != "${KAGENT_VERSION}" ]]; then
+  die "kagent CLI is '${got:-missing}', this repo pins ${KAGENT_VERSION}. Install it with:
+  curl -sL https://kagent.dev/install | bash -s -- --version v${KAGENT_VERSION}"
+fi
+
+# The CLI and Helm act on the current kubectl context, so refuse to touch
+# anything but the lab cluster.
+current="$(kubectl config current-context 2>/dev/null || true)"
+[[ "${current}" == "${KUBE_CONTEXT}" ]] ||
+  die "current kubectl context is '${current}', expected '${KUBE_CONTEXT}'. Run: kubectl config use-context ${KUBE_CONTEXT}"
+
+key_var="$(provider_key_var "${MODEL_PROVIDER}")"
+if [[ -n "${key_var}" && -z "${!key_var:-}" ]]; then
+  die "MODEL_PROVIDER=${MODEL_PROVIDER} needs ${key_var}. Put it in .env (copy .env.example); .env is gitignored."
+fi
+
+log "installing kagent ${KAGENT_VERSION} + Agent Substrate (provider ${MODEL_PROVIDER}) into context ${KUBE_CONTEXT}"
+kagent --config "${ROOT}/platform/kagent/kagent-config.yaml" \
+  --namespace "${KAGENT_NAMESPACE}" \
+  install --provider "${MODEL_PROVIDER}"
+
+# Keys for providers other than the default go into the Secrets the kagent
+# chart would use for them, so a ModelConfig like agents/models/anthropic.yaml
+# works without putting a key in any file. The key is read from stdin, not argv.
+store_key() {
+  local secret="$1" var="$2" provider="$3"
+  [[ "${MODEL_PROVIDER}" == "${provider}" || -z "${!var:-}" ]] && return 0
+  log "storing ${var} in secret ${KAGENT_NAMESPACE}/${secret}"
+  printf '%s' "${!var}" |
+    kc create secret generic "${secret}" -n "${KAGENT_NAMESPACE}" \
+      --from-file="${var}=/dev/stdin" --dry-run=client -o yaml |
+    kc apply -f - >/dev/null
+}
+store_key kagent-openai OPENAI_API_KEY OpenAI
+store_key kagent-anthropic ANTHROPIC_API_KEY Anthropic
+
+log "waiting for kagent deployments"
+kc -n "${KAGENT_NAMESPACE}" wait --for=condition=Available deployment --all --timeout=10m
+
+# The example agents assume the install's default object names. Fail loudly
+# here, instead of with an unresolved reference later, if a release renames them.
+absent=0
+for ref in modelconfig/default-model-config harness/kagent-default remotemcpserver/kagent-tool-server; do
+  if ! kc -n "${KAGENT_NAMESPACE}" get "${ref}" >/dev/null 2>&1; then
+    warn "expected ${ref} in namespace ${KAGENT_NAMESPACE}; the example agents reference it"
+    absent=1
+  fi
+done
+if ((absent)); then
+  kc -n "${KAGENT_NAMESPACE}" get modelconfigs,harnesses,remotemcpservers >&2 || true
+  die "update agents/*/agent.yaml to the names listed above"
+fi
+
+log "kagent is installed. UI: http://localhost:${KAGENT_UI_PORT}  API/A2A: http://localhost:${KAGENT_API_PORT}"

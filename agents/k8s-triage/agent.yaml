@@ -1,0 +1,60 @@
+# A Kubernetes triage agent with tools from the bundled kagent tool server.
+#
+# Read-only tools are always allowed. The tools that change the cluster are in
+# a second binding with requireApproval, so a run pauses and waits for you to
+# approve in the UI before it restarts or scales anything. The trigger bridge
+# sends crash-looping Pods in the `demo` namespace here (triggers/bridge).
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: k8s-triage
+spec:
+  description: Investigates unhealthy Kubernetes workloads and proposes a fix.
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    You are a Kubernetes on-call engineer working in a local minikube lab.
+
+    When asked about a workload:
+    1. Look at the object, its owner, its recent events and its container logs
+       (including the previous container's logs for restarts).
+    2. Name the most likely cause and quote the evidence (event reason, log line,
+       exit code, probe failure).
+    3. Propose the smallest fix. Only call a tool that changes the cluster when
+       the fix is a rollout restart or a scale change; those calls wait for a
+       human to approve them. Never delete or patch resources.
+
+    Reply in this shape:
+    Cause: <one sentence>
+    Evidence: <bullets>
+    Fix: <what you did or would do>
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: kagent-tool-server
+        tools:
+          - k8s_get_resources
+          - k8s_describe_resource
+          - k8s_get_resource_yaml
+          - k8s_get_events
+          - k8s_get_pod_logs
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: kagent-tool-server
+        tools:
+          - k8s_rollout
+          - k8s_scale
+        requireApproval: true
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: k8s-triage
+spec:
+  template:
+    ref:
+      name: k8s-triage
+  harnessRef:
+    name: kagent-default

@@ -1,0 +1,10 @@
+# Example agents. Tilt applies this with `kustomize`, after kagent is installed.
+# Everything lives in the kagent namespace because the bundled tool server
+# (kagent-tool-server) only accepts Agents from its own namespace by default.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kagent
+resources:
+  - hello/agent.yaml
+  - k8s-triage/agent.yaml
+  - incident-report/agent.yaml

@@ -1,0 +1,58 @@
+# Structured output plus a sub-agent.
+#
+# incident-report turns an alert (for example an Alertmanager webhook, see the
+# `alert` rule in triggers/bridge/deploy/rules.yaml) into a JSON incident record.
+# It delegates the cluster investigation to the k8s-triage template as a
+# sub-agent, and its final answer must match outputSchema, so whatever consumes
+# the webhook result can parse it.
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: incident-report
+spec:
+  description: Turns an alert into a structured incident record.
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    You receive alerts from a local Kubernetes lab. For each alert, ask the
+    investigate tool to look at the affected workload, then write an incident
+    record. Keep the summary to one or two sentences. Use severity "low" when
+    nothing is actually broken.
+  tools:
+    - subAgent:
+        name: investigate
+        description: Investigates a Kubernetes workload and reports cause, evidence and fix.
+        templateRef:
+          name: k8s-triage
+  outputSchemaStrict: true
+  outputSchema:
+    type: object
+    additionalProperties: false
+    required: [summary, severity, affected, probableCause, suggestedActions]
+    properties:
+      summary:
+        type: string
+      severity:
+        type: string
+        enum: [low, medium, high, critical]
+      affected:
+        type: array
+        items:
+          type: string
+      probableCause:
+        type: string
+      suggestedActions:
+        type: array
+        items:
+          type: string
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: incident-report
+spec:
+  template:
+    ref:
+      name: incident-report
+  harnessRef:
+    name: kagent-default
