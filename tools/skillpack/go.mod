@@ -1,4 +1,4 @@
-module github.com/kylecrawshaw/inference/tools/skillpack
+module github.com/kylecrawshaw/agent-lab/tools/skillpack
 
 go 1.27
 

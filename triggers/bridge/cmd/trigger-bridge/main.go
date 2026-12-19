@@ -20,10 +20,10 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/a2a"
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/config"
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/events"
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/webhook"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/a2a"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/config"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/events"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/webhook"
 )
 
 func main() {

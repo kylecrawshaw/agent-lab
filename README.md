@@ -1,4 +1,4 @@
-# inference
+# agent-lab
 
 A local lab for running AI agents on Kubernetes with
 [kagent](https://kagent.dev) and [Agent Substrate](https://github.com/kagent-dev/substrate),
@@ -113,7 +113,7 @@ $EDITOR .env      # set MODEL_PROVIDER and its key, e.g. OPENAI_API_KEY=...
 make up
 ```
 
-That starts minikube (profile `inference`, Kubernetes 1.37, 6 CPUs, 12 GB, all
+That starts minikube (profile `agent-lab`, Kubernetes 1.37, 6 CPUs, 12 GB, all
 overridable in `.env`) and runs `tilt up`. Open the Tilt UI at
 <http://localhost:10350> and watch the resources come up in order:
 
@@ -253,6 +253,9 @@ make stop        # stop minikube, keep its state
 make nuke        # delete the minikube profile
 ```
 
+The repo used to be called `inference`, and so was its minikube profile. If
+you made a cluster before the rename, remove it with `minikube delete -p inference`.
+
 ## What does not run on minikube
 
 - **micro-VM sandboxes.** Substrate's `microvm` sandbox class needs `/dev/kvm`
@@ -322,7 +325,7 @@ demo/                        crash-looping app and a sample Alertmanager payload
 - **`make cluster` fails in `kubeadm init` with `connection refused` on
   `:8443`.** minikube is older than 1.39, which can't run Kubernetes 1.37.
   `cluster-up.sh` now stops early with this message. Upgrade minikube
-  (`brew upgrade minikube`), then `minikube delete -p inference` so the node is
+  (`brew upgrade minikube`), then `minikube delete -p agent-lab` so the node is
   recreated from the newer image, and run `make cluster` again.
 - **`kagent` fails at the Substrate step with `context deadline exceeded`.**
   The `kagent` namespace needs the `ate.dev/api-access=true` label; the CLI sets

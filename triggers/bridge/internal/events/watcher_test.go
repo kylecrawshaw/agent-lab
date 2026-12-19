@@ -12,8 +12,8 @@ import (
 	eventsv1 "k8s.io/api/events/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/a2a"
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/config"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/a2a"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/config"
 )
 
 func TestHandleMatchesAndCoolsDown(t *testing.T) {

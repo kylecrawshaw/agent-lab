@@ -23,7 +23,7 @@
 
 load('ext://uibutton', 'cmd_button', 'location', 'text_input')
 
-PROFILE = os.getenv('MINIKUBE_PROFILE', 'inference')
+PROFILE = os.getenv('MINIKUBE_PROFILE', 'agent-lab')
 NS = os.getenv('KAGENT_NAMESPACE', 'kagent')
 UI_PORT = os.getenv('KAGENT_UI_PORT', '8082')
 API_PORT = os.getenv('KAGENT_API_PORT', '8083')

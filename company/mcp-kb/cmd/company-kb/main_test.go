@@ -12,7 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/kylecrawshaw/inference/company/mcp-kb/internal/kb"
+	"github.com/kylecrawshaw/agent-lab/company/mcp-kb/internal/kb"
 )
 
 func handbookDir(t *testing.T) string {

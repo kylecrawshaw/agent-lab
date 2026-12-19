@@ -21,8 +21,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
 
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/a2a"
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/config"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/a2a"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/config"
 )
 
 // Dispatcher sends one agent request; the bridge supplies a bounded one.

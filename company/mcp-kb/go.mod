@@ -1,4 +1,4 @@
-module github.com/kylecrawshaw/inference/company/mcp-kb
+module github.com/kylecrawshaw/agent-lab/company/mcp-kb
 
 go 1.27
 
