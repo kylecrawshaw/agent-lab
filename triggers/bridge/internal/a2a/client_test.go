@@ -91,3 +91,15 @@ func TestSendHTTPError(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 }
+
+// The Claude and Codex harnesses stream one answer as many small text parts.
+func TestSummariseJoinsStreamedParts(t *testing.T) {
+	task := &a2a.Task{Artifacts: []*a2a.Artifact{
+		{Parts: a2a.ContentParts{a2a.NewTextPart("Hel"), a2a.NewTextPart("lo,\n"), a2a.NewTextPart(" "), a2a.NewTextPart("world")}},
+		{Parts: a2a.ContentParts{}},
+		{Parts: a2a.ContentParts{a2a.NewTextPart("second artifact")}},
+	}}
+	if got, want := summarise(task).Text, "Hello,\n world\nsecond artifact"; got != want {
+		t.Errorf("text = %q, want %q", got, want)
+	}
+}

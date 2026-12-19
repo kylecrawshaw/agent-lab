@@ -1,0 +1,133 @@
+# A coding agent on the Claude harness, with GitHub's hosted MCP server.
+#
+# harnessRef claude-default runs the agent as Claude Code in its Substrate
+# sandbox instead of kagent's own runtime, so it has a shell, file tools and
+# git on top of the MCP tools bound here. The sandbox has git but no language
+# toolchains, so it can read, search and edit a clone but not build or test it.
+#
+# How it reaches GitHub:
+#   github        the read-only MCP endpoint (github.yaml): files, code search,
+#                 issues and pull requests, no approval needed
+#   github-write  the full endpoint, bound to only the tools below, each of
+#                 which waits for a person to approve it in the kagent UI
+#   github-clone  an EgressPolicy so `git clone https://github.com/...` works
+#                 for public repositories (no token is attached to git)
+#
+# Needs GITHUB_TOKEN in .env. For the write tools it must be a fine-grained
+# token with Contents and Pull requests read/write on the repositories the
+# agent may change; with a read-only token the agent can still review code.
+#
+# The Claude harness needs an Anthropic-API model. claude-openrouter below
+# reaches Claude through OpenRouter's Anthropic-compatible endpoint with the
+# kagent-openrouter Secret (OPENROUTER_API_KEY in .env). With an Anthropic key
+# instead, apply agents/models/anthropic.yaml and point modelConfig at it.
+apiVersion: api.kagent.dev/v1alpha3
+kind: ModelConfig
+metadata:
+  name: claude-openrouter
+spec:
+  provider: Anthropic
+  model: claude-sonnet-5-5
+  apiKeySecret: kagent-openrouter
+  apiKeySecretKey: OPENROUTER_API_KEY
+  anthropic:
+    # The Anthropic client adds /v1/messages to this.
+    baseUrl: https://openrouter.ai/api
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: github-write
+spec:
+  description: GitHub repositories and pull requests, including tools that change them (hosted by GitHub).
+  url: https://api.githubcopilot.com/mcp/
+  protocol: STREAMABLE_HTTP
+  timeout: 60s
+  headersFrom:
+    - name: Authorization
+      valueFrom:
+        type: Secret
+        name: mcp-github
+        key: authorization
+---
+# Lets the sandbox clone over HTTPS. No credential is attached, so this covers
+# public repositories; private ones are read through the MCP tools.
+apiVersion: api.kagent.dev/v1alpha3
+kind: EgressPolicy
+metadata:
+  name: github-clone
+spec:
+  destinations:
+    - origin: https://github.com
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: coder
+spec:
+  description: Coding agent. Reads a GitHub repository, makes a change on a branch and opens a pull request for review.
+  modelConfig:
+    name: claude-openrouter
+  systemPrompt: |
+    You are a software engineer working on GitHub repositories for the team.
+    You are given a task and a repository (owner/name). If either is missing,
+    ask for it before doing anything.
+
+    How to work:
+    1. Understand the code first. For a public repository, clone it with
+       `git clone --depth 1 https://github.com/<owner>/<name>.git` and read it
+       with your file and search tools. For a private one, or when a clone
+       fails, read with the GitHub tools (get_file_contents, search_code).
+       Read the README, the contribution notes and the code around the change.
+    2. Make the smallest change that does the task, in the style of the code
+       around it. Update tests and docs that the change makes wrong.
+    3. Publish through the GitHub tools, never with `git push` (git has no
+       credentials here): create_branch from the default branch, push_files
+       with every changed file in one commit, then create_pull_request.
+       These calls pause until a person approves them; say what you are about
+       to do in one line before each.
+    4. Never commit to the default branch, never merge, and never touch a
+       repository you were not asked to work on.
+
+    Be honest about what you checked. This sandbox has git but no compilers,
+    interpreters or package managers, so you cannot build or run tests. Say
+    that the change is untested and name the command a reviewer should run.
+    Never put a token, key or password in a file, a commit or a reply.
+
+    For a review or a question, read and answer; change nothing.
+
+    Reply with: what you changed and why, the pull request link, and what a
+    reviewer should check.
+  tools:
+    # Read tools, from the read-only endpoint.
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: github
+    # Tools that change a repository. Each call waits for approval.
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: github-write
+        tools:
+          - create_branch
+          - push_files
+          - create_or_update_file
+          - delete_file
+          - create_pull_request
+          - update_pull_request
+          - add_issue_comment
+        requireApproval: true
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: coder
+spec:
+  template:
+    ref:
+      name: coder
+  harnessRef:
+    name: claude-default
+  egressPolicyRefs:
+    - name: github-clone

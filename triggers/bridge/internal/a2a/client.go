@@ -141,26 +141,31 @@ func summarise(ev a2a.Event) *Result {
 		res := &Result{TaskID: string(v.ID), ContextID: v.ContextID, State: string(v.Status.State)}
 		var parts []string
 		for _, art := range v.Artifacts {
-			parts = append(parts, texts(art.Parts)...)
+			if t := text(art.Parts); t != "" {
+				parts = append(parts, t)
+			}
 		}
 		if len(parts) == 0 && v.Status.Message != nil {
-			parts = texts(v.Status.Message.Parts)
+			parts = []string{text(v.Status.Message.Parts)}
 		}
 		res.Text = strings.Join(parts, "\n")
 		return res
 	case *a2a.Message:
-		return &Result{ContextID: v.ContextID, TaskID: string(v.TaskID), Text: strings.Join(texts(v.Parts), "\n")}
+		return &Result{ContextID: v.ContextID, TaskID: string(v.TaskID), Text: text(v.Parts)}
 	default:
 		return &Result{}
 	}
 }
 
-func texts(parts a2a.ContentParts) []string {
-	var out []string
+// text joins the text parts of one artifact or message as they are. The
+// Claude and Codex harnesses stream an answer as many small parts that carry
+// their own spaces and newlines, so adding a separator would break words.
+func text(parts a2a.ContentParts) string {
+	var b strings.Builder
 	for _, p := range parts {
-		if t, ok := p.Content.(a2a.Text); ok && strings.TrimSpace(string(t)) != "" {
-			out = append(out, string(t))
+		if t, ok := p.Content.(a2a.Text); ok {
+			b.WriteString(string(t))
 		}
 	}
-	return out
+	return strings.TrimSpace(b.String())
 }

@@ -240,6 +240,7 @@ make invoke AGENT=brand-designer PROMPT="Make a LinkedIn graphic for our instant
 | [`revenue-analyst`](agents/connectors/stripe/stripe.yaml) | Finance, from live Stripe data | Stripe MCP (writes need approval) | weekly-update |
 | [`project-coordinator`](agents/connectors/linear/linear.yaml) | status updates from Linear | Linear MCP, read-only | weekly-update, meeting-notes |
 | [`release-notes-writer`](agents/connectors/github/github.yaml) | release notes from merged PRs | GitHub MCP, read-only | brand-voice |
+| [`coder`](agents/connectors/github/coder.yaml) | code changes as pull requests, on the Claude harness | GitHub MCP (writes need approval), shell and git in the sandbox | |
 
 What each piece shows:
 
@@ -346,7 +347,8 @@ you made a cluster before the rename, remove it with `minikube delete -p inferen
 - **Other harnesses:** the install also creates `codex-default` and
   `claude-default` Harnesses. Point an Agent's `harnessRef` at one to run the
   same template on a different runtime (each needs a model its runtime
-  supports).
+  supports). The [`coder`](agents/connectors/README.md#the-coding-agent) agent
+  runs on `claude-default`.
 - **Model comparison:** apply `agents/models/anthropic.yaml` and switch a
   template's `modelConfig`.
 - **Egress control:** `EgressPolicy` objects grant a runtime extra network

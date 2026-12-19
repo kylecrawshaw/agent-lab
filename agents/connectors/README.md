@@ -9,6 +9,7 @@ stores it as a Secret and applies the folder.
 | [`stripe/`](stripe/stripe.yaml) | `https://mcp.stripe.com` | `revenue-analyst` | Finance: MRR, churn, failed payments, refunds | `STRIPE_API_KEY` |
 | [`linear/`](linear/linear.yaml) | `https://mcp.linear.app/mcp/readonly` | `project-coordinator` | Ops and program managers: status updates from issues and projects | `LINEAR_API_KEY` |
 | [`github/`](github/github.yaml) | `https://api.githubcopilot.com/mcp/readonly` | `release-notes-writer` | Marketing and support: customer-facing release notes from merged PRs | `GITHUB_TOKEN` |
+| [`github/`](github/coder.yaml) | the same, plus `https://api.githubcopilot.com/mcp/` for writes | `coder` | Engineering: a coding agent that opens pull requests | `GITHUB_TOKEN` with write access |
 
 Each agent also gets the company handbook tools and skills from the Acme
 library, so for example the release notes come out in the brand voice from
@@ -18,9 +19,42 @@ library, so for example the release notes come out in the brand voice from
 make invoke AGENT=revenue-analyst PROMPT="Which payments failed this week, and why?"
 make invoke AGENT=project-coordinator PROMPT="Write this week's update for the Mobile project."
 make invoke AGENT=release-notes-writer PROMPT="Draft release notes for the PRs merged in owner/repo since Monday."
+make invoke AGENT=coder PROMPT="In owner/repo, fix the typo in the README's install section and open a pull request."
 ```
 
-In Slack, use the `revenue:`, `projects:` and `releases:` aliases.
+In Slack, use the `revenue:`, `projects:`, `releases:` and `code:` aliases.
+
+The GitHub agents are also sub-agents of the concierge while `GITHUB_TOKEN` is
+set, so a plain question in Slack reaches them. A connector opts in with a
+[`concierge.yaml`](github/concierge.yaml) in its folder, which Tilt merges
+into the concierge's tools and prompt. `release-notes-writer` joins as a
+sub-agent, inside the concierge's runtime. `coder` stays a separate agent: the
+concierge starts a Session on it with the kagent API's `invoke_agent` tool, so
+it still runs on the Claude harness with its shell and git, and its Session
+and approval prompts appear under `coder` in the kagent UI.
+
+## The coding agent
+
+[`coder`](github/coder.yaml) is the one agent here that does not run on
+kagent's own runtime. Its `harnessRef` is `claude-default`, so it runs as
+Claude Code inside the sandbox, with a shell, file tools and git as well as
+the MCP tools.
+
+- **Reading** goes through GitHub's read-only MCP endpoint, or a
+  `git clone` of a public repository (an `EgressPolicy` allows
+  `https://github.com`; no token is attached to git).
+- **Writing** goes through the full MCP endpoint, bound to seven tools
+  (`create_branch`, `push_files`, `create_pull_request` and so on), each with
+  `requireApproval`. A run pauses at every one until you approve it in the
+  kagent UI. The prompt forbids commits to the default branch and merges.
+- **The token** needs Contents and Pull requests read/write on the
+  repositories it may change. A read-only token still lets it review code.
+- **The model** must speak the Anthropic API. `claude-openrouter` in the same
+  file reaches Claude through OpenRouter's Anthropic-compatible endpoint with
+  `OPENROUTER_API_KEY`; with an Anthropic key, use
+  [`agents/models/anthropic.yaml`](../models/anthropic.yaml) instead.
+- **Limits.** The sandbox has git but no compilers or interpreters, so the
+  agent cannot build or test what it writes, and it says so.
 
 ## How the key reaches the server, and not the model
 
@@ -35,7 +69,8 @@ the agent's tools and model.
 ## Keep them safe to play with
 
 - **Read-only where the vendor offers it.** Linear and GitHub point at their
-  `readonly` endpoints, so those agents cannot change anything.
+  `readonly` endpoints, so those agents cannot change anything. The `coder`
+  agent is the exception, and every write it makes needs approval.
 - **Approval for writes.** The Stripe agent can read freely, but
   `stripe_api_write` has `requireApproval: true`: a run that wants to refund or
   update something pauses in the kagent UI (and the Slack reply links there)

@@ -1,0 +1,15 @@
+# Agents the concierge gains while this connector is on. The Tiltfile reads
+# this and adds each entry to the concierge (agents/company/concierge.yaml),
+# so the concierge never points at something that is not in the cluster.
+#
+#   template: X  a sub-agent: template X runs inside the concierge's runtime
+#   agent: X     a separate agent: the concierge starts a Session on Agent X,
+#                which runs on its own harness. coder needs this for the
+#                Claude harness's shell and git.
+- name: release_notes_writer
+  template: release-notes-writer
+  route: release notes or a changelog from a GitHub repository's merged pull requests
+  description: Writes customer-facing release notes from a GitHub repository's merged pull requests and closed issues.
+- name: coder
+  agent: coder
+  route: reading or reviewing code in a GitHub repository, or making a code change as a pull request. It needs the repository as owner/name
