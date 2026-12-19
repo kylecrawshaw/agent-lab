@@ -171,6 +171,21 @@ func TestMentionRoutesToConciergeAndThreadContinues(t *testing.T) {
 	}
 }
 
+// Slack sends a channel @mention as an app_mention event and a message event,
+// in no fixed order. The message event is ignored, and must not stop the
+// app_mention that follows it from being answered.
+func TestMentionAnsweredWhenMessageEventArrivesFirst(t *testing.T) {
+	h, fs, fk := setup(t)
+	ctx := context.Background()
+	h.Handle(ctx, Inbound{Channel: "CGEN", User: "U1", Text: "<@UBOT> hotel limit?", TS: "7.1"})
+	h.Handle(ctx, Inbound{Channel: "CGEN", User: "U1", Text: "<@UBOT> hotel limit?", TS: "7.1", Mention: true})
+	// A redelivery of the app_mention is still answered only once.
+	h.Handle(ctx, Inbound{Channel: "CGEN", User: "U1", Text: "<@UBOT> hotel limit?", TS: "7.1", Mention: true})
+	if len(fk.calls) != 1 || len(fs.replies) != 1 {
+		t.Fatalf("kagent calls = %d, replies = %d; want 1 and 1", len(fk.calls), len(fs.replies))
+	}
+}
+
 func TestDMThreadIsTitledWithItsAgent(t *testing.T) {
 	h, fs, _ := setup(t)
 	ctx := context.Background()

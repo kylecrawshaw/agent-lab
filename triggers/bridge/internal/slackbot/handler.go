@@ -68,9 +68,6 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 	if h.now == nil {
 		h.now = time.Now
 	}
-	if !h.claim(in.Channel + "/" + in.TS) {
-		return // Slack delivers a channel @mention as both app_mention and message
-	}
 	root := in.ThreadTS
 	if root == "" {
 		root = in.TS
@@ -85,6 +82,12 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 	}
 	if !in.Mention && h.BotUserID != "" && strings.Contains(in.Text, "<@"+h.BotUserID+">") {
 		return // the app_mention event for this message handles it
+	}
+	// Slack can deliver one message twice, and sends a channel @mention as
+	// both app_mention and message, in either order. Claim it only now: an
+	// event ignored above must not use up the claim its twin needs.
+	if !h.claim(in.Channel + "/" + in.TS) {
+		return
 	}
 
 	text := strings.TrimSpace(mentionRe.ReplaceAllString(in.Text, ""))
