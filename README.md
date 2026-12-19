@@ -319,6 +319,11 @@ demo/                        crash-looping app and a sample Alertmanager payload
 
 ## Troubleshooting
 
+- **`make cluster` fails in `kubeadm init` with `connection refused` on
+  `:8443`.** minikube is older than 1.39, which can't run Kubernetes 1.37.
+  `cluster-up.sh` now stops early with this message. Upgrade minikube
+  (`brew upgrade minikube`), then `minikube delete -p inference` so the node is
+  recreated from the newer image, and run `make cluster` again.
 - **`kagent` fails at the Substrate step with `context deadline exceeded`.**
   The `kagent` namespace needs the `ate.dev/api-access=true` label; the CLI sets
   it. Check with `kubectl get ns kagent --show-labels`, then re-run the `kagent`
