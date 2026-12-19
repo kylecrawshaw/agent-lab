@@ -322,6 +322,11 @@ demo/                        crash-looping app and a sample Alertmanager payload
 
 ## Troubleshooting
 
+- **`kubeadm init` fails with `connection refused` on `:8443` and the kubelet
+  log (`minikube -p agent-lab ssh -- sudo journalctl -u kubelet`) says
+  `unknown flag`.** Kubernetes 1.37's kubelet dropped some command-line flags.
+  Don't pass kubelet flags with `--extra-config` in `MINIKUBE_START_ARGS`; run
+  `minikube delete -p agent-lab` and `make cluster` again.
 - **`make cluster` fails in `kubeadm init` with `connection refused` on
   `:8443`.** minikube is older than 1.39, which can't run Kubernetes 1.37.
   `cluster-up.sh` now stops early with this message. Upgrade minikube
