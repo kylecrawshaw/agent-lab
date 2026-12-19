@@ -5,6 +5,11 @@
 //	SLACK_BOT_TOKEN  xoxb-... bot token
 //	SLACK_APP_TOKEN  xapp-... app-level token with connections:write
 //
+// Optional, for approvals of runs that have no Slack requester:
+//
+//	SLACK_APPROVAL_FALLBACK_CHANNEL  channel ID the approval is posted to
+//	SLACK_APPROVAL_FALLBACK_OWNER    Slack user ID, the only one who may decide it
+//
 // See triggers/slack/README.md for creating the Slack app from its manifest.
 package main
 
@@ -16,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -38,12 +44,24 @@ func (s slackAPI) Reply(ctx context.Context, channel, threadTS, text, as string)
 	return err
 }
 
-func (s slackAPI) ReplyBlocks(ctx context.Context, channel, threadTS, text, as string, blocks []slack.Block) error {
-	opts := []slack.MsgOption{slack.MsgOptionText(text, false), slack.MsgOptionBlocks(blocks...), slack.MsgOptionTS(threadTS)}
+func (s slackAPI) ReplyBlocks(ctx context.Context, channel, threadTS, text, as string, blocks []slack.Block) (string, error) {
+	opts := []slack.MsgOption{slack.MsgOptionText(text, false), slack.MsgOptionBlocks(blocks...)}
+	if threadTS != "" {
+		opts = append(opts, slack.MsgOptionTS(threadTS))
+	}
 	if as != "" {
 		opts = append(opts, slack.MsgOptionUsername(as))
 	}
-	_, _, err := s.api.PostMessageContext(ctx, channel, opts...)
+	_, ts, err := s.api.PostMessageContext(ctx, channel, opts...)
+	return ts, err
+}
+
+func (s slackAPI) Ephemeral(ctx context.Context, channel, user, threadTS, text string) error {
+	opts := []slack.MsgOption{slack.MsgOptionText(text, false)}
+	if threadTS != "" {
+		opts = append(opts, slack.MsgOptionTS(threadTS))
+	}
+	_, err := s.api.PostEphemeralContext(ctx, channel, user, opts...)
 	return err
 }
 
@@ -83,6 +101,8 @@ func main() {
 		log.Error("load config", "error", err)
 		os.Exit(1)
 	}
+	cfg.FallbackChannel = strings.TrimSpace(os.Getenv("SLACK_APPROVAL_FALLBACK_CHANNEL"))
+	cfg.FallbackOwner = strings.TrimSpace(os.Getenv("SLACK_APPROVAL_FALLBACK_OWNER"))
 	botToken, appToken := os.Getenv("SLACK_BOT_TOKEN"), os.Getenv("SLACK_APP_TOKEN")
 	if botToken == "" || appToken == "" {
 		log.Error("SLACK_BOT_TOKEN and SLACK_APP_TOKEN must be set")

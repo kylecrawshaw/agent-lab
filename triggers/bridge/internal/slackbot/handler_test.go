@@ -1,7 +1,9 @@
 package slackbot
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	a2atypes "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
@@ -27,12 +30,13 @@ type posted struct {
 }
 
 type fakeSlack struct {
-	mu        sync.Mutex
-	replies   []posted
-	updates   []posted
-	reactions []string
-	titles    []string
-	statuses  []string
+	mu         sync.Mutex
+	replies    []posted
+	updates    []posted
+	ephemerals []posted // as holds the user who saw it
+	reactions  []string
+	titles     []string
+	statuses   []string
 }
 
 func (f *fakeSlack) Reply(_ context.Context, channel, threadTS, text, as string) error {
@@ -328,10 +332,17 @@ func TestConfigValidation(t *testing.T) {
 	}
 }
 
-func (f *fakeSlack) ReplyBlocks(_ context.Context, channel, threadTS, text, as string, blocks []slack.Block) error {
+func (f *fakeSlack) ReplyBlocks(_ context.Context, channel, threadTS, text, as string, blocks []slack.Block) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.replies = append(f.replies, posted{channel, threadTS, text, as, blocks})
+	return "9.2", nil
+}
+
+func (f *fakeSlack) Ephemeral(_ context.Context, channel, user, threadTS, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ephemerals = append(f.ephemerals, posted{channel: channel, thread: threadTS, text: text, as: user})
 	return nil
 }
 
@@ -439,8 +450,11 @@ func TestOnlyAllowedUsersDecide(t *testing.T) {
 	if len(fk.calls) != n || len(fs.updates) != 0 {
 		t.Fatalf("a stranger decided: calls %d updates %d", len(fk.calls)-n, len(fs.updates))
 	}
-	if got := fs.replies[len(fs.replies)-1].text; !strings.Contains(got, "<@UOTHER> can't decide") || !strings.Contains(got, "<@UREQ>") {
-		t.Errorf("refusal = %q", got)
+	if len(fs.replies) != 1 || len(fs.ephemerals) != 1 {
+		t.Fatalf("the refusal must be ephemeral, not a thread reply: replies %d ephemerals %d", len(fs.replies), len(fs.ephemerals))
+	}
+	if e := fs.ephemerals[0]; e.as != "UOTHER" || e.channel != "D9" || e.thread != "9.1" || !strings.Contains(e.text, "<@UREQ>") {
+		t.Errorf("refusal = %+v", e)
 	}
 	// The refusal did not use up the click: an approver can still decide.
 	h.Config.Approvers = []string{"UOTHER"}
@@ -555,5 +569,185 @@ func TestHandedOffRunFallsBackToTheReply(t *testing.T) {
 	h.Handle(context.Background(), Inbound{Channel: "D9", ChannelType: "im", User: "UREQ", Text: "add a branch", TS: "9.1"})
 	if len(fs.replies) != 0 {
 		t.Fatalf("a decided handoff needs no buttons and no stale notice, got %+v", fs.replies)
+	}
+}
+
+func TestApprovalMessageNamesRequesterAgentToolAndCarriesIDs(t *testing.T) {
+	_, fs, _, act := pausedRun(t)
+	text := fs.replies[0].text
+	for _, want := range []string{"<@UREQ>", "`finance-ops`", "`refund_create`", `"amount":500`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("approval text lacks %q:\n%s", want, text)
+		}
+	}
+	var p pending
+	if err := json.Unmarshal([]byte(act.Value), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.ContextID != "ctx-1" || p.TaskID != "t" || p.Requester != "UREQ" {
+		t.Errorf("button payload = %+v", p)
+	}
+	// Both buttons carry the same payload.
+	b := fs.replies[0].blocks[1].(*slack.ActionBlock).Elements.ElementSet
+	if b[0].(*slack.ButtonBlockElement).Value != b[1].(*slack.ButtonBlockElement).Value {
+		t.Error("Approve and Reject carry different payloads")
+	}
+}
+
+// A poll of the task (what the bot does for a handed-off run) is detected too:
+// see TestHandedOffRunGetsButtons. This covers the input-required check itself.
+func TestOnlyInputRequiredWithAReadableRequestGetsButtons(t *testing.T) {
+	h, fs, _ := setup(t)
+	h.present(context.Background(), "D9", "9.1", "kagent/finance-ops", "UREQ", &a2a.Result{TaskID: "t", ContextID: "c", State: "TASK_STATE_COMPLETED", Text: "done"}, false)
+	h.present(context.Background(), "D9", "9.1", "kagent/finance-ops", "UREQ", &a2a.Result{TaskID: "t", ContextID: "c", State: "TASK_STATE_INPUT_REQUIRED", Text: "q?"}, false)
+	for _, r := range fs.replies {
+		if len(r.blocks) != 0 {
+			t.Errorf("buttons for something that is not a readable approval: %+v", r)
+		}
+	}
+}
+
+func TestStrangerRefusedWithoutForwardingOrUpdating(t *testing.T) {
+	h, fs, fk, act := pausedRun(t)
+	n := len(fk.calls)
+	for _, id := range []string{ActionApprove, ActionReject} {
+		act.User, act.ActionID = "UOTHER", id
+		h.HandleAction(context.Background(), act)
+	}
+	if len(fk.calls) != n || len(fs.updates) != 0 || len(fs.ephemerals) != 2 {
+		t.Errorf("calls %d updates %d ephemerals %d", len(fk.calls)-n, len(fs.updates), len(fs.ephemerals))
+	}
+}
+
+func TestDecisionIsAudited(t *testing.T) {
+	h, _, _, act := pausedRun(t)
+	var buf bytes.Buffer
+	h.Log = slog.New(slog.NewJSONHandler(&buf, nil))
+	h.now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
+	h.HandleAction(context.Background(), act)
+	out := buf.String()
+	for _, want := range []string{`"msg":"approval decision"`, `"user":"UREQ"`, `"session_id":"ctx-1"`, `"task_id":"t"`, `"decision":"approved"`, `"at":"2026-01-02T03:04:05Z"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("audit log lacks %s:\n%s", want, out)
+		}
+	}
+}
+
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		if ok() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func (f *fakeSlack) counts() (replies, updates int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.replies), len(f.updates)
+}
+
+func TestUnansweredApprovalIsRemindedThenRejected(t *testing.T) {
+	h, fs, fk := setup(t)
+	h.Config.approvalRemind, h.Config.approvalExpire = 40*time.Millisecond, 200*time.Millisecond
+	fk.state = a2atypes.TaskStateInputRequired
+	fk.approval = approvalPayload()
+	h.Handle(context.Background(), Inbound{Channel: "D9", ChannelType: "im", User: "UREQ", Text: "finance: refund order 7", TS: "9.1"})
+
+	waitFor(t, "the reminder", func() bool { r, _ := fs.counts(); return r >= 2 })
+	fs.mu.Lock()
+	rem := fs.replies[1]
+	fs.mu.Unlock()
+	if rem.thread != "9.1" || !strings.Contains(rem.text, "<@UREQ>") || !strings.Contains(rem.text, "Still waiting") {
+		t.Errorf("reminder = %+v", rem)
+	}
+	waitFor(t, "the rejection", func() bool { fk.mu.Lock(); defer fk.mu.Unlock(); return len(fk.calls) >= 2 })
+	waitFor(t, "the result", func() bool { r, _ := fs.counts(); return r >= 3 })
+	fk.mu.Lock()
+	defer fk.mu.Unlock()
+	last := fk.calls[len(fk.calls)-1].Message
+	payload, _ := last.Metadata[a2a.HITLExtensionURI].(map[string]any)
+	a := payload["approvals"].([]any)[0].(map[string]any)
+	if last.TaskID != "t" || a["approved"] != false {
+		t.Errorf("timeout must reject the same task: %q %#v", last.TaskID, a)
+	}
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if len(fs.updates) != 1 || len(fs.updates[0].blocks) != 1 || !strings.Contains(fs.updates[0].text, "nobody decided") {
+		t.Errorf("buttons should be replaced: %+v", fs.updates)
+	}
+}
+
+func TestDecisionCancelsTheTimers(t *testing.T) {
+	h, fs, fk, act := pausedRun(t)
+	h.Config.approvalRemind, h.Config.approvalExpire = 40*time.Millisecond, 80*time.Millisecond
+	h.Handle(context.Background(), Inbound{Channel: "D8", ChannelType: "im", User: "UREQ", Text: "finance: again", TS: "8.1"})
+	act.Channel = "D8" // the second message's buttons; ts is the fake's constant
+	fk.mu.Lock()
+	n := len(fk.calls)
+	fk.mu.Unlock()
+	h.HandleAction(context.Background(), act)
+	r0, u0 := fs.counts()
+	time.Sleep(250 * time.Millisecond)
+	r1, u1 := fs.counts()
+	fk.mu.Lock()
+	defer fk.mu.Unlock()
+	if r1 != r0 || u1 != u0 || len(fk.calls) != n+1 {
+		t.Errorf("timers fired after the decision: replies %d->%d updates %d->%d calls %d", r0, r1, u0, u1, len(fk.calls)-n)
+	}
+}
+
+func TestRunWithoutRequesterGoesToTheFallbackOwner(t *testing.T) {
+	h, fs, fk := setup(t)
+	h.Config.FallbackChannel, h.Config.FallbackOwner = "CFALL", "UOWNER"
+	h.Config.Approvers = []string{"UBOSS"} // approvers do not apply to an unowned run
+	h.PresentUnowned(context.Background(), "kagent/finance-ops", &a2a.Result{
+		TaskID: "t", ContextID: "ctx-9", State: "TASK_STATE_INPUT_REQUIRED",
+		Approval: &a2a.Approval{Tools: []a2a.PendingTool{{ID: "tool-1", Name: "refund_create"}}},
+	})
+	if len(fs.replies) != 1 || fs.replies[0].channel != "CFALL" || fs.replies[0].thread != "" || !strings.Contains(fs.replies[0].text, "<@UOWNER>") {
+		t.Fatalf("approval = %+v", fs.replies)
+	}
+	approve := fs.replies[0].blocks[1].(*slack.ActionBlock).Elements.ElementSet[0].(*slack.ButtonBlockElement)
+	act := Action{Channel: "CFALL", MessageTS: "9.2", User: "UBOSS", ActionID: ActionApprove, Value: approve.Value}
+	h.HandleAction(context.Background(), act)
+	if len(fk.calls) != 0 || len(fs.ephemerals) != 1 {
+		t.Fatalf("a non-owner decided: calls %d ephemerals %d", len(fk.calls), len(fs.ephemerals))
+	}
+	act.User = "UOWNER"
+	h.HandleAction(context.Background(), act)
+	if len(fk.calls) != 1 || fk.calls[0].Message.TaskID != "t" {
+		t.Errorf("owner's decision not forwarded: %d", len(fk.calls))
+	}
+	if got := fs.replies[len(fs.replies)-1]; got.channel != "CFALL" || got.thread != "9.2" {
+		t.Errorf("result posted to %+v", got)
+	}
+}
+
+func TestUnownedRunWithoutFallbackPostsNothing(t *testing.T) {
+	h, fs, _ := setup(t)
+	h.PresentUnowned(context.Background(), "kagent/finance-ops", &a2a.Result{TaskID: "t", State: "TASK_STATE_INPUT_REQUIRED",
+		Approval: &a2a.Approval{Tools: []a2a.PendingTool{{ID: "x", Name: "n"}}}})
+	if len(fs.replies) != 0 {
+		t.Errorf("posted %+v", fs.replies)
+	}
+	c := &Config{}
+	if c.canApprove("", "UANY") || c.canApprove("", "") {
+		t.Error("no fallback owner: nobody may decide an unowned run")
+	}
+}
+
+func TestApprovalTimingConfig(t *testing.T) {
+	c, err := ParseConfig([]byte("defaultAgent: kagent/x\napprovalReminderAfter: 10m\napprovalTimeout: 1h\n"))
+	if err != nil || c.approvalRemind != 10*time.Minute || c.approvalExpire != time.Hour {
+		t.Fatalf("%+v %v", c, err)
+	}
+	for _, bad := range []string{"approvalTimeout: soon", "approvalReminderAfter: 2h\napprovalTimeout: 1h", "approvalTimeout: -1m"} {
+		if _, err := ParseConfig([]byte("defaultAgent: kagent/x\n" + bad + "\n")); err == nil {
+			t.Errorf("%q should be rejected", bad)
+		}
 	}
 }

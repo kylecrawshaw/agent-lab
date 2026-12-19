@@ -90,10 +90,29 @@ a tool or an MCP server: the bot lists whatever kagent reports.
 
 - One click decides every call in that pause. To approve some and not others,
   use the kagent UI.
-- By default only the person who asked can click. `approvers` in
-  [`deploy/slack.yaml`](deploy/slack.yaml) adds Slack user IDs who can decide any
-  run, and `requesterCanApprove: false` leaves only them. Anyone else gets a
-  reply saying who can.
+- Only the person who asked can click. The button carries their Slack user ID
+  (set when the run was posted, never taken from the click). Anyone else gets
+  an ephemeral message that only they see, nothing is sent to kagent, and the
+  buttons stay for the right person. `approvers` in
+  [`deploy/slack.yaml`](deploy/slack.yaml) is an opt-in extension: it adds Slack
+  user IDs who can decide any run, and `requesterCanApprove: false` leaves only
+  them. Leave `approvers` empty for strict requester-only.
+- Every decision is logged by the bot as `approval decision` with `user`,
+  `requester`, `agent`, `session_id`, `task_id`, `decision` and `at` (UTC).
+  A refused click is logged as `approval click denied` with the same fields.
+- After the click the original message becomes "Approved by @user" (or
+  "Rejected"), without buttons, and the result is posted in the thread.
+- **Nobody answers.** With `approvalReminderAfter` the requester is mentioned
+  in the thread; with `approvalTimeout` the call is rejected ("fail closed")
+  and the message says so. Both are off unless set, and a pause already decided
+  in the kagent UI is left alone. The timers are in memory and a restart drops them.
+- **A run with no Slack requester** (one a webhook or an Event started and a
+  caller hands to `Handler.PresentUnowned`) is posted to
+  `SLACK_APPROVAL_FALLBACK_CHANNEL` and only `SLACK_APPROVAL_FALLBACK_OWNER` (a
+  Slack user ID) may decide it; `approvers` do not apply. Set both in the `env` of
+  [`deploy/slack-bot.yaml`](deploy/slack-bot.yaml). With either unset such a
+  pause is only logged. Nothing in this repo calls `PresentUnowned` yet: the
+  trigger bridge does not post to Slack today.
 - A rejection tells the agent "Rejected in Slack by <user ID>", so it can say so.
 - **Work handed to another agent.** The concierge starts `coder` as a separate
   agent with the kagent API's `invoke_agent` tool, so when `coder` pauses the
@@ -128,7 +147,7 @@ rolls the bot.
   you can see them all in the kagent UI. `perSlackUser` gives each Slack user
   their own kagent user (`slack:U0123...`), which is how you would keep one
   person's sessions away from another's.
-- `approvers`, `requesterCanApprove`: who may click Approve or Reject, see
+- `approvers`, `requesterCanApprove`, `approvalReminderAfter`, `approvalTimeout`: who may click Approve or Reject and what happens when nobody does, see
   [Tool approvals](#tool-approvals).
 
 ## How it behaves
@@ -165,5 +184,5 @@ rolls the bot.
 The unit tests run the handler against a fake Slack and a real A2A server
 (a2a-go). The Socket Mode connection itself was not run against Slack while
 building this, so the first real run is the test of the manifest and scopes.
-The approval buttons were written without a Go toolchain, so they have not been
+The approval buttons, reminder, timeout and fallback were written without a Go toolchain, so they have not been
 compiled, and have not met a real kagent pause or a real Slack click.
