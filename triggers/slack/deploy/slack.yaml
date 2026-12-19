@@ -47,3 +47,11 @@ requesterCanApprove: true
 
 # How long a thread keeps its kagent Session in the bot's memory.
 threadTTL: 24h
+
+# An approval nobody answers. After approvalReminderAfter the bot reminds the
+# person who may decide, in the thread; after approvalTimeout it rejects the
+# call (so the run does not hang) and removes the buttons. Both are off when
+# empty; the reminder must be shorter than the timeout. Timers live in the
+# bot's memory, so a restart drops them (the buttons keep working).
+#approvalReminderAfter: 15m
+#approvalTimeout: 2h

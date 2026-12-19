@@ -456,7 +456,7 @@ func (c *Config) approverText(requester string) string {
 }
 
 // compactJSON renders v on one line and leaves <, > and & as they are, for
-// escape to handle; json.Marshal would turn them into < and so on.
+// escape to handle; json.Marshal would turn them into \\u003c and so on.
 func compactJSON(v any) string {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)

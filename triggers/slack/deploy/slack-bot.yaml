@@ -28,6 +28,14 @@ spec:
         - name: bot
           image: trigger-bridge   # same image as the trigger bridge, different binary
           command: ["/slack-bot", "--config=/etc/slack-bot/slack.yaml"]
+          env:
+            # Approvals for runs with no Slack requester: the channel ID they
+            # are posted to, and the one Slack user ID who may decide them.
+            # Empty: such approvals are only logged.
+            - name: SLACK_APPROVAL_FALLBACK_CHANNEL
+              value: ""
+            - name: SLACK_APPROVAL_FALLBACK_OWNER
+              value: ""
           envFrom:
             - secretRef:
                 name: slack-bot
