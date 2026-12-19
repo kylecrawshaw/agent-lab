@@ -44,6 +44,12 @@ func (s slackAPI) SetTitle(ctx context.Context, channel, threadTS, title string)
 	})
 }
 
+func (s slackAPI) SetStatus(ctx context.Context, channel, threadTS, status string) error {
+	return s.api.SetAssistantThreadsStatusContext(ctx, slack.AssistantThreadsSetStatusParameters{
+		ChannelID: channel, ThreadTS: threadTS, Status: status,
+	})
+}
+
 func (s slackAPI) React(ctx context.Context, channel, ts, emoji string, add bool) error {
 	ref := slack.NewRefToMessage(channel, ts)
 	if add {

@@ -115,6 +115,10 @@ rolls the bot.
   alias hands the thread to another agent. The name is the agent the bot
   called: when the concierge asks People Ops, the reply still says
   `concierge`, because the bot only sees the concierge's answer.
+- **Thinking indicator.** In a direct message the bot sets the thread's
+  status to "is thinking..." while the agent works
+  (`assistant.threads.setStatus`) and clears it when the answer is posted or
+  the call fails.
 - **Scopes for that.** The sender name needs `chat:write.customize` and the
   title needs `assistant:write` plus the manifest's `agent_view`. An app made
   from an older manifest keeps working without them, with the bot's own name

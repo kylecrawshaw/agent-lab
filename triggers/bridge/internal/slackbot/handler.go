@@ -35,6 +35,10 @@ type Slack interface {
 	// SetTitle names a thread in the app's assistant pane and its history.
 	// It only works there, so callers treat an error as "not such a thread".
 	SetTitle(ctx context.Context, channel, threadTS, title string) error
+	// SetStatus shows an "is thinking..." spinner under an assistant thread;
+	// an empty status clears it. Like SetTitle it only works in assistant
+	// threads, so callers treat an error as "not such a thread".
+	SetStatus(ctx context.Context, channel, threadTS, status string) error
 	React(ctx context.Context, channel, ts, emoji string, add bool) error
 }
 
@@ -117,6 +121,13 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 	}
 	h.Log.Info("slack message", "agent", agent, "channel", in.Channel, "thread", root, "continuing", req.ContextID != "")
 
+	// Show the spinner while the agent works. Slack also clears it when the
+	// reply is posted; the explicit clear covers the error path.
+	if in.ChannelType == "im" {
+		h.setStatus(ctx, in.Channel, root, "is thinking...")
+		defer h.setStatus(ctx, in.Channel, root, "")
+	}
+
 	res, err := h.Send(ctx, h.userID(in.User), req)
 	h.react(ctx, in, "eyes", false)
 	if err != nil {
@@ -188,6 +199,12 @@ func (h *Handler) userID(slackUser string) string {
 func (h *Handler) reply(ctx context.Context, channel, threadTS, text, as string) {
 	if err := h.Slack.Reply(ctx, channel, threadTS, text, as); err != nil {
 		h.Log.Error("post reply", "channel", channel, "error", err)
+	}
+}
+
+func (h *Handler) setStatus(ctx context.Context, channel, threadTS, status string) {
+	if err := h.Slack.SetStatus(ctx, channel, threadTS, status); err != nil {
+		h.Log.Debug("thread status", "channel", channel, "error", err)
 	}
 }
 
