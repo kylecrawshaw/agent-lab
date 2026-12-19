@@ -8,8 +8,9 @@ metadata:
   annotations:
     config.kubernetes.io/local-config: "true"
 data:
-  acme: localhost:5000/skills/acme@sha256:adf70274051cbb12ad77c143c3b59a738d19e9af7000ee3f08cd54c56943b566
+  acme: localhost:5000/skills/acme@sha256:16049e8e50aefd5bdebe3e69428772df34dd1727c53fd4dd046e101357bf0f1c
 # skills in this library:
+#   brand-visuals
 #   brand-voice
 #   customer-email
 #   expense-review

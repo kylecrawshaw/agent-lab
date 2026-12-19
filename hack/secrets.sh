@@ -6,6 +6,7 @@
 #   STRIPE_API_KEY                    -> kagent/mcp-stripe   (Authorization: Bearer ...)
 #   LINEAR_API_KEY                    -> kagent/mcp-linear
 #   GITHUB_TOKEN                      -> kagent/mcp-github
+#   OPENROUTER_API_KEY                -> company/design-studio (image generation)
 #
 # A Secret whose key was removed from .env is deleted, so the matching
 # connector stops working instead of silently using an old key.
@@ -54,3 +55,11 @@ for pair in stripe:STRIPE_API_KEY linear:LINEAR_API_KEY github:GITHUB_TOKEN; do
     drop_secret "${KAGENT_NAMESPACE}" "mcp-${name}"
   fi
 done
+
+# design-studio (company/mcp-studio) makes images through OpenRouter. It reads
+# the key from the mounted Secret on each call, so a new key needs no restart.
+if [[ -n "${OPENROUTER_API_KEY:-}" ]]; then
+  apply_secret company design-studio "OPENROUTER_API_KEY=${OPENROUTER_API_KEY}"
+else
+  drop_secret company design-studio
+fi

@@ -1,0 +1,88 @@
+# design-studio: image generation as an MCP server. Agents reach it at
+# http://design-studio.company.svc.cluster.local:8080/mcp through the
+# design-studio RemoteMCPServer in agents/company; people open the images at
+# http://localhost:8092/images/... (Tilt's port-forward).
+#
+# The OpenRouter key comes from the company/design-studio Secret, which
+# hack/secrets.sh makes from OPENROUTER_API_KEY in .env. Without it the pod
+# still runs and the tool answers with how to turn it on.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: design-studio
+  namespace: company
+  labels:
+    app.kubernetes.io/name: design-studio
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: design-studio
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: design-studio
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: studio
+          image: design-studio
+          args:
+            - --listen=:8080
+            - --dir=/data
+            # Any image model from https://openrouter.ai/models?output_modalities=image
+            - --model=google/gemini-2.5-flash-image
+            # Where a person's browser reaches this server. Change it together
+            # with DESIGN_STUDIO_PORT, or to a tunnel's address.
+            - --public-url=http://localhost:8092
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: key
+              mountPath: /secrets
+              readOnly: true
+      volumes:
+        # Images live as long as the pod. This is a lab; use a bucket for more.
+        - name: data
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: key
+          secret:
+            secretName: design-studio
+            optional: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: design-studio
+  namespace: company
+spec:
+  selector:
+    app.kubernetes.io/name: design-studio
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
