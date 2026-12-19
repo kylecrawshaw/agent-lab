@@ -38,7 +38,9 @@ flowchart LR
       api[ate-api / router]
       wk[gVisor worker pods<br/>one actor per Session]
     end
-    jg[Jaeger<br/>observability]
+    al[Alloy<br/>collector]
+    gf[Grafana stack<br/>Loki, Tempo, Prometheus]
+    mg[mcp-grafana<br/>MCP]
   end
   ev --> br
   wh --> br
@@ -53,8 +55,10 @@ flowchart LR
   wk -- MCP --> saas[(Stripe / Linear / GitHub<br/>hosted MCP)]
   reg -- skills by digest --> wk
   wk -- model API --> llm[(OpenAI / Anthropic / ...)]
-  ctl -. OTLP .-> jg
-  wk -. OTLP .-> jg
+  ctl -. OTLP .-> al
+  wk -. OTLP .-> al
+  al -. logs, metrics, traces .-> gf
+  wk -- MCP --> mg --> gf
 ```
 
 **How the pieces fit.** kagent decides *what* an agent does: Agents, their
@@ -151,7 +155,9 @@ overridable in `.env`) and runs `tilt up`. Open the Tilt UI at
 | `kagent` | `kagent install`: kagent, Agent Substrate, PostgreSQL, CA/JWT pools, the `kagent-default` WorkerPool and Harnesses | |
 | `kagent-ui` | port-forward to the kagent UI | <http://localhost:8082> |
 | `kagent-api` | port-forward to the controller: A2A gateway and gRPC API | <http://localhost:8083> |
-| `jaeger` | OTLP endpoint and trace UI | <http://localhost:16686> |
+| `lgtm` | Grafana with Loki (logs), Tempo (traces) and Prometheus (metrics) | <http://localhost:3000> |
+| `alloy` | collects pod logs, Events, metrics and OTLP traces into `lgtm` | |
+| `kube-state-metrics`, `mcp-grafana` | object-state metrics; Grafana's MCP server, which agents query | |
 | `agents`, `agents-ready` | applies `agents/` and waits until every Agent is Ready | |
 | `trigger-bridge` | Events and webhooks in, agent runs out | <http://localhost:8090/webhooks> |
 | `registry`, `skills` | the minikube registry addon, and the skills library packed and pushed to it | <http://localhost:5000/v2/> |
@@ -269,7 +275,7 @@ What each piece shows:
 |---|---|
 | kagent UI, <http://localhost:8082> | agents, every Session (including the ones triggers start), messages, tool calls, pending approvals |
 | `kagent agent session list` / `kagent agent session get <id>` | the same from the CLI (`make sessions`) |
-| Jaeger, <http://localhost:16686> | traces from the kagent controller (A2A gateway, sessions) and from each agent runtime: `chat` and `execute_tool` spans with GenAI attributes. `captureContent` is on, so prompts and model output are recorded on the spans. |
+| Grafana, <http://localhost:3000> (no login) | Explore has three datasources. **Loki**: every container's logs, labelled `namespace`, `pod`, `container` and `app`, and Kubernetes Events under `{job="kubernetes-events"}`. **Prometheus**: container CPU and memory from cAdvisor and object state from kube-state-metrics (`kube_pod_container_status_restarts_total` and friends). **Tempo**: traces from the kagent controller (A2A gateway, sessions) and from each agent runtime: `chat` and `execute_tool` spans with GenAI attributes. `captureContent` is on, so prompts and model output are recorded on the spans. |
 | `kubectl -n kagent get agents,agenttemplates,harnesses,modelconfigs,remotemcpservers` | agent readiness, revisions and warnings in `.status` |
 | `kubectl -n kagent get workerpools` and `kubectl -n ate-system get pods` | Substrate's worker pool and control plane |
 | `hack/ate.sh get actors -a kagent` | Substrate's view: one actor per Session, its state (running or suspended) and snapshot. Needs the [`kubectl-ate`](https://github.com/kagent-dev/substrate) plugin v1.0.0. |
@@ -277,17 +283,31 @@ What each piece shows:
 | `kubectl -n kagent-triggers logs deploy/slack-bot` | each Slack message, the agent it went to and the Session's contextId |
 | `kubectl -n kagent get remotemcpservers -o wide` | each MCP server's status and the tools kagent discovered (`.status.discoveredTools`) |
 
+The stack is in [`platform/observability/`](platform/observability):
+[Alloy](platform/observability/config.alloy) tails logs through the Kubernetes
+API, scrapes metrics, receives OTLP, and sends it all to one `lgtm` pod
+(Grafana's `otel-lgtm` development image). Data
+lives in that pod and goes when it restarts.
+
+**Ask an agent instead.** `k8s-triage` has Grafana's MCP server
+([`mcp-grafana`](platform/observability/mcp-grafana.yaml), read-only), so it
+can query all three stores, and its system prompt says what is in each:
+
+```bash
+make invoke AGENT=k8s-triage PROMPT="flaky-api in demo keeps restarting. How many restarts in the last 30 minutes, and what do its logs say before it dies?"
+```
+
 Tracing is configured in [`platform/kagent/values.yaml`](platform/kagent/values.yaml)
 under `config.telemetry` (controller) and `config.runtimeDefaults.telemetry`
-(agent runtimes). Point both at another OTLP endpoint (an OpenTelemetry
-Collector, Tempo, Honeycomb) to send traces elsewhere; kagent adds the sandbox
+(agent runtimes), which point at Alloy. Point both at another OTLP endpoint (an
+OpenTelemetry Collector, Honeycomb) to send traces elsewhere; kagent adds the sandbox
 egress grant for the endpoint itself. Use full DNS names: Substrate's egress
 policy refuses short ones from inside a sandbox.
 
 ## Tear down
 
 ```bash
-make down        # tilt down: removes agents, bridge, Slack bot, company-kb, Jaeger, demo (kagent stays)
+make down        # tilt down: removes agents, bridge, Slack bot, company-kb, Grafana, demo (kagent stays)
 make uninstall   # kagent uninstall --delete-worker-pools
 make stop        # stop minikube, keep its state
 make nuke        # delete the minikube profile
@@ -305,14 +325,14 @@ you made a cluster before the rename, remove it with `minikube delete -p inferen
   [triggers/README.md](triggers/README.md#why-not-khook-yet). The trigger
   bridge does the same job in the meantime.
 - **A Substrate trace UI.** Substrate has none of its own; its traces go to
-  whatever OTLP backend you configure, which here is Jaeger.
+  whatever OTLP backend you configure, which here is Tempo (in Grafana).
 - **Slack and the hosted MCP servers need the internet and your accounts.**
   The bot connects out to Slack, so no tunnel is needed, but it needs a Slack
   app you create (five minutes, see [triggers/slack/README.md](triggers/slack/README.md)).
   The connectors need real Stripe, Linear or GitHub keys; nothing here mocks
   them.
 - **Durable state.** PostgreSQL is the CLI's bundled development instance
-  (no pgvector, no backups) and Jaeger keeps traces in memory. `make nuke`
+  (no pgvector, no backups), and Grafana's stores keep their data in the pod. `make nuke`
   loses everything.
 
 ## Where to experiment next
@@ -331,9 +351,9 @@ you made a cluster before the rename, remove it with `minikube delete -p inferen
   template's `modelConfig`.
 - **Egress control:** `EgressPolicy` objects grant a runtime extra network
   access; the default only allows the model and tool hosts kagent infers. An
-  Agent gets a policy by naming it in `egressPolicyRefs`. See
-  [`agents/k8s-triage/agent.yaml`](agents/k8s-triage/agent.yaml), which lets
-  the triage agent read traces from Jaeger.
+  Agent gets a policy by naming it in `egressPolicyRefs`.
+- **Observability for another agent:** bind the `grafana` RemoteMCPServer in
+  its template, as `k8s-triage` does, and tell it which datasource holds what.
 - **Suspend and resume:** leave a Session idle, watch its actor suspend with
   `hack/ate.sh get actors -a kagent`, then send it another message.
 - **Alerting loop:** install kube-prometheus-stack and add an Alertmanager
@@ -350,7 +370,7 @@ Makefile                     shortcuts; `make help`
 .env.example                 model keys and overrides (copy to .env, gitignored)
 hack/                        cluster-up/down, kagent install/uninstall, invoke, port-forward, ate
 platform/kagent/             kagent CLI config (pinned versions) and chart values
-platform/observability/      Jaeger all-in-one
+platform/observability/      Grafana stack (Loki, Tempo, Prometheus), Alloy, mcp-grafana
 agents/                      example AgentTemplates and Agents (kustomize)
 agents/company/              People Ops, Finance, IT, Marketing, brand designer, concierge
 agents/connectors/           Stripe, Linear, GitHub hosted MCP servers and their agents

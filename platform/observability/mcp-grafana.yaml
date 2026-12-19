@@ -1,0 +1,79 @@
+# Grafana's MCP server: how an agent queries logs (Loki), metrics (Prometheus)
+# and traces (Tempo) through Grafana's datasources. The grafana
+# RemoteMCPServer in agents/k8s-triage points here.
+#
+# Read-only: --disable-write removes every tool that creates or changes
+# something, and --enabled-tools keeps only the categories a triage uses.
+#
+# It answers anyone in the cluster without a token (the server logs a warning
+# about that at startup). That matches the lab's open Grafana; in a shared
+# cluster set --server-auth-token and send it from the RemoteMCPServer.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-grafana
+  namespace: observability
+  labels:
+    app.kubernetes.io/name: mcp-grafana
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-grafana
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mcp-grafana
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp-grafana
+          image: grafana/mcp-grafana:2.10.0
+          args:
+            - -t=streamable-http
+            - -address=0.0.0.0:8000
+            # The server checks the Host header. kagent's controller sends the
+            # Service name with the port; Substrate's egress proxy, which
+            # carries every call from an agent sandbox, sends it without.
+            - -allowed-hosts=mcp-grafana.observability.svc.cluster.local:8000,mcp-grafana.observability.svc.cluster.local
+            - -disable-write
+            - -enabled-tools=datasource,prometheus,loki,tempo,search,dashboard,navigation
+          env:
+            # The lab's Grafana lets anyone in as admin, so no token is needed.
+            # For a real Grafana, set GRAFANA_SERVICE_ACCOUNT_TOKEN from a Secret.
+            - name: GRAFANA_URL
+              value: http://lgtm.observability.svc.cluster.local:3000
+          ports:
+            - {name: http, containerPort: 8000}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              # The kubelet probes by pod IP, which is not an allowed host.
+              httpHeaders:
+                - name: Host
+                  value: mcp-grafana.observability.svc.cluster.local:8000
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-grafana
+  namespace: observability
+spec:
+  selector:
+    app.kubernetes.io/name: mcp-grafana
+  ports:
+    - {name: http, port: 8000, targetPort: http}

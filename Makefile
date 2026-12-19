@@ -34,7 +34,7 @@ up: env cluster ## Start everything with Tilt (UI at http://localhost:10350)
 	hack/tilt.sh up
 
 .PHONY: down
-down: ## Remove what Tilt deployed (agents, bridge, Jaeger, demo); kagent stays
+down: ## Remove what Tilt deployed (agents, bridge, Grafana, demo); kagent stays
 	hack/tilt.sh down
 
 .PHONY: uninstall
@@ -100,6 +100,7 @@ test: ## Go tests, shellcheck, the skills digest check, and kustomize renders
 	kubectl kustomize triggers/bridge/deploy >/dev/null
 	kubectl kustomize triggers/slack/deploy >/dev/null
 	kubectl kustomize company >/dev/null
+	kubectl kustomize platform/observability >/dev/null
 	kubectl kustomize agents/company >/dev/null
 	for c in agents/connectors/*/; do kubectl kustomize "$$c" >/dev/null || exit 1; done
 	@echo ok

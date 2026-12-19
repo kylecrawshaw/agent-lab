@@ -35,10 +35,11 @@ cilium-debug-agent:
 
 config:
   # OpenTelemetry traces from the kagent controller (A2A gateway, sessions,
-  # Substrate calls) to the in-cluster Jaeger in platform/observability.
+  # Substrate calls) to Alloy in platform/observability, which forwards them
+  # to Tempo (in the Grafana stack).
   telemetry:
     traces:
-      endpoint: http://jaeger.observability.svc.cluster.local:4317
+      endpoint: http://alloy.observability.svc.cluster.local:4317
       protocol: grpc
     resourceAttributes:
       deployment.environment: minikube
@@ -49,7 +50,7 @@ config:
   runtimeDefaults:
     telemetry:
       traces:
-        endpoint: http://jaeger.observability.svc.cluster.local:4317
+        endpoint: http://alloy.observability.svc.cluster.local:4317
         protocol: grpc
       # Record prompts and model output on spans. Handy in a lab; turn it off
       # before you point real data at this.

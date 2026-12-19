@@ -1,0 +1,70 @@
+# The Grafana stack in one pod: Grafana, Loki (logs), Tempo (traces) and
+# Prometheus (metrics) behind an OpenTelemetry Collector. grafana/otel-lgtm is
+# Grafana's own image for local development: everything is wired together and
+# Grafana opens without a login. Data is kept in the pod and goes when it
+# restarts, which is fine for a lab and wrong for anything else.
+#
+# Alloy (alloy.yaml) fills it; nothing else writes here directly.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lgtm
+  namespace: observability
+  labels:
+    app.kubernetes.io/name: lgtm
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: lgtm
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: lgtm
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: lgtm
+          image: grafana/otel-lgtm:0.44.0
+          env:
+            # Where people open Grafana (Tilt's port-forward). Links that
+            # Grafana and the MCP server hand out start with this.
+            - name: GF_SERVER_ROOT_URL
+              value: http://localhost:3000
+          ports:
+            - {name: grafana, containerPort: 3000}
+            - {name: loki, containerPort: 3100}
+            - {name: tempo, containerPort: 3200}
+            - {name: otlp-grpc, containerPort: 4317}
+            - {name: otlp-http, containerPort: 4318}
+            - {name: prometheus, containerPort: 9090}
+          # The image writes this file once every component answers.
+          readinessProbe:
+            exec:
+              command: [cat, /tmp/ready]
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: 200m
+              memory: 768Mi
+            limits:
+              memory: 3Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lgtm
+  namespace: observability
+spec:
+  selector:
+    app.kubernetes.io/name: lgtm
+  ports:
+    - {name: grafana, port: 3000, targetPort: grafana}
+    - {name: loki, port: 3100, targetPort: loki}
+    - {name: tempo, port: 3200, targetPort: tempo}
+    - {name: otlp-grpc, port: 4317, targetPort: otlp-grpc}
+    - {name: otlp-http, port: 4318, targetPort: otlp-http}
+    - {name: prometheus, port: 9090, targetPort: prometheus}
