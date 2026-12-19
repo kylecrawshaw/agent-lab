@@ -21,6 +21,11 @@ on:
 permissions:
   contents: read
 
+# Cancel superseded PR builds; never cancel main or tag runs that publish images.
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
