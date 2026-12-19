@@ -17,7 +17,7 @@ metadata:
   namespace: kagent
 spec:
   provider: OpenAI
-  model: anthropic/claude-haiku-5.5
+  model: anthropic/claude-sonnet-5.5
   apiKeySecret: kagent-openrouter
   apiKeySecretKey: OPENROUTER_API_KEY
   openAI:

@@ -35,7 +35,7 @@ if [[ "${MODEL_PROVIDER}" == "OpenRouter" ]]; then
   # install with the OpenAI provider and add values that point the default
   # ModelConfig at OpenRouter and keep its key in its own Secret. The CLI reads
   # the key from OPENAI_API_KEY, set here for that one command only.
-  model="${OPENROUTER_MODEL:-anthropic/claude-haiku-5.5}"
+  model="${OPENROUTER_MODEL:-anthropic/claude-sonnet-5.5}"
   [[ "${model}" =~ ^[A-Za-z0-9._:/~-]+$ ]] ||
     die "OPENROUTER_MODEL '${model}' is not a model slug (see https://openrouter.ai/models)"
   gen="$(mktemp -d)"

@@ -123,7 +123,7 @@ OPENROUTER_MODEL=anthropic/claude-opus-5.5 hack/openrouter.sh "Say hello."
 Responses API, with no cluster involved, and reports a bad key, an unknown
 model slug, spent credits, rate limits and incomplete responses in plain
 words. Models are picked by slug from <https://openrouter.ai/models>; the
-default is `anthropic/claude-haiku-5.5`.
+default is `anthropic/claude-sonnet-5.5`.
 
 To run every example agent on OpenRouter, set `MODEL_PROVIDER=OpenRouter` in
 `.env`, and `OPENROUTER_MODEL` to choose the slug. kagent has no OpenRouter
