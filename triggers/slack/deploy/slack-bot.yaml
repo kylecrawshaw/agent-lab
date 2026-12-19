@@ -1,0 +1,58 @@
+# slack-bot: Slack (Socket Mode, outbound only) <-> kagent A2A.
+# Its tokens come from the slack-bot Secret, which hack/secrets.sh creates
+# from SLACK_BOT_TOKEN and SLACK_APP_TOKEN in .env. The kagent-triggers
+# namespace comes from triggers/bridge/deploy.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: slack-bot
+  namespace: kagent-triggers
+  labels:
+    app.kubernetes.io/name: slack-bot
+spec:
+  replicas: 1   # Socket Mode delivers each event to one connection; keep one replica
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: slack-bot
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: slack-bot
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bot
+          image: trigger-bridge   # same image as the trigger bridge, different binary
+          command: ["/slack-bot", "--config=/etc/slack-bot/slack.yaml"]
+          envFrom:
+            - secretRef:
+                name: slack-bot
+          ports:
+            - name: health
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/slack-bot
+      volumes:
+        - name: config
+          configMap:
+            name: slack-bot-config

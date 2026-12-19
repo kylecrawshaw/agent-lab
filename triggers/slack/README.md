@@ -1,0 +1,95 @@
+# Slack
+
+`slack-bot` connects a Slack workspace to the agents over
+[Socket Mode](https://api.slack.com/apis/socket-mode), so the bot works from a
+laptop with no public URL. Someone @-mentions the bot or sends it a direct
+message, the bot calls the agent over kagent's A2A endpoint, and the answer
+comes back in the Slack thread.
+
+```
+Slack  --(Socket Mode websocket)-->  slack-bot  --(A2A SendMessage)-->  kagent-controller  -->  agent on Substrate
+  ^                                     |
+  +------------- reply in thread -------+
+```
+
+The code is in [`triggers/bridge/cmd/slack-bot`](../bridge/cmd/slack-bot) and
+[`triggers/bridge/internal/slackbot`](../bridge/internal/slackbot). It ships in
+the same image as the trigger bridge.
+
+## Set it up (about five minutes)
+
+Use a workspace you can install apps in; a free sandbox workspace is fine.
+
+1. Go to <https://api.slack.com/apps>, **Create New App**, **From a manifest**,
+   pick the workspace, and paste [`manifest.yaml`](manifest.yaml).
+2. **Basic Information** -> **App-Level Tokens** -> **Generate Token and
+   Scopes**, add the `connections:write` scope. Copy the `xapp-...` token.
+3. **Install App** -> **Install to Workspace**. Copy the **Bot User OAuth
+   Token** (`xoxb-...`).
+4. Put both in `.env`:
+
+   ```bash
+   SLACK_BOT_TOKEN=xoxb-...
+   SLACK_APP_TOKEN=xapp-...
+   ```
+
+5. Tilt reloads on its own: the `secrets` resource stores the tokens as the
+   `kagent-triggers/slack-bot` Secret and the `slack-bot` resource appears.
+   Without Tilt: `make secrets`, then
+   `kubectl apply -k triggers/slack/deploy` (the image comes from Tilt's
+   `trigger-bridge` build).
+6. In Slack, invite the bot to a channel (`/invite @acme-agents`) or open a DM
+   with it.
+
+The tokens only live in `.env` (gitignored) and in that Secret. Remove them
+from `.env` and the Secret is deleted and the bot stops.
+
+## Talk to it
+
+| You write | Who answers |
+|---|---|
+| `@acme-agents how many PTO days do I get?` | the concierge, which asks People Ops |
+| `@acme-agents finance: can I expense a $70 dinner?` | finance-ops directly (an alias) |
+| a DM: `it: my laptop won't connect to the VPN` | it-helpdesk |
+| a reply in the bot's thread, no mention | the same agent and the same kagent Session, so it remembers the thread |
+| `@acme-agents help` | the list of aliases |
+
+While an agent works, the bot puts :eyes: on your message, then
+:white_check_mark: (or :x: on an error). If a run stops for a human approval
+(a tool with `requireApproval`, such as Stripe writes), the reply says so and
+links the kagent UI, where you approve or reject it.
+
+## Configure routing
+
+[`deploy/slack.yaml`](deploy/slack.yaml) is the whole configuration. Saving it
+rolls the bot.
+
+- `defaultAgent`: who gets anything nothing else claims.
+- `aliases`: `name: namespace/agent`. A message that starts with `name:` goes
+  to that agent. The connector agents have aliases too, which answer only when
+  their connector is on.
+- `channels`: send everything in one channel to one agent, by channel ID, for
+  example an `#ask-people` channel that always reaches People Ops.
+- `userIDMode`: `shared` runs every Slack conversation as one kagent user, so
+  you can see them all in the kagent UI. `perSlackUser` gives each Slack user
+  their own kagent user (`slack:U0123...`), which is how you would keep one
+  person's sessions away from another's.
+
+## How it behaves
+
+- **One Slack thread is one kagent Session.** The bot keeps the thread ->
+  contextId map in memory for `threadTTL` (24h). A restart forgets it, so the
+  next reply in an old thread starts a new Session.
+- **No double runs.** Slack redelivers events it thinks were missed. The bot
+  acks every event first and derives the A2A `messageId` from the channel and
+  message timestamp, and kagent drops a message it has already seen.
+- **One replica.** Socket Mode spreads events across connections, but the
+  thread map is per pod. Keep `replicas: 1`, or move the map to a store.
+- **Formatting.** Agents answer in Markdown; the bot converts headings, bold
+  and links to Slack's mrkdwn and signs each reply with the agent's name.
+
+## Not tested here
+
+The unit tests run the handler against a fake Slack and a real A2A server
+(a2a-go). The Socket Mode connection itself was not run against Slack while
+building this, so the first real run is the test of the manifest and scopes.

@@ -1,0 +1,86 @@
+# Stripe's hosted MCP server, for a revenue analyst that answers billing and
+# revenue questions from live Stripe data.
+#
+# Needs STRIPE_API_KEY in .env: a Stripe *agent API key* (Dashboard -> API keys;
+# Stripe stops accepting other key types on its MCP server from January 11,
+# 2027). Use a sandbox key while experimenting. hack/secrets.sh stores it as
+# "Bearer <key>" in the mcp-stripe Secret, which kagent sends as the
+# Authorization header and never shows the model.
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: stripe
+spec:
+  description: Stripe API, analytics and documentation (hosted by Stripe).
+  url: https://mcp.stripe.com
+  protocol: STREAMABLE_HTTP
+  timeout: 60s
+  headersFrom:
+    - name: Authorization
+      valueFrom:
+        type: Secret
+        name: mcp-stripe
+        key: authorization
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: revenue-analyst
+  labels:
+    skills.acme.example/library: acme
+spec:
+  description: Answers revenue, subscription and billing questions from Stripe and writes finance updates.
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    You help Acme Co.'s finance and leadership teams understand revenue,
+    subscriptions, invoices and payouts using Stripe.
+    Prefer stripe_analytics for metrics and stripe_api_read for specific
+    records. State the date range and currency of every number, and say when
+    a figure comes from a sandbox account. Product prices are in the handbook's
+    product-overview.md. Use weekly-update when asked for a summary.
+    Never create, change or refund anything unless the person explicitly asks;
+    those calls pause for human approval.
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: stripe
+        tools:
+          - stripe_analytics
+          - stripe_api_search
+          - stripe_api_details
+          - stripe_api_read
+          - get_stripe_account_info
+          - search_stripe_documentation
+    # Writes (refunds, invoices, prices, ...) wait for a person in the kagent UI.
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: stripe
+        tools:
+          - stripe_api_write
+        requireApproval: true
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: company-kb
+        tools:
+          - search_handbook
+          - read_handbook_page
+  skills:
+    - name: weekly-update
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: weekly-update
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: revenue-analyst
+spec:
+  template:
+    ref:
+      name: revenue-analyst
+  harnessRef:
+    name: kagent-default

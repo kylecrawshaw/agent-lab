@@ -16,7 +16,7 @@ env: ## Create .env from .env.example if it is missing
 
 .PHONY: preflight
 preflight: ## Check that the required tools are installed
-	@source hack/lib.sh && need minikube kubectl helm tilt kagent jq curl docker && \
+	@source hack/lib.sh && need minikube kubectl helm tilt kagent jq curl docker go && \
 	  echo "minikube $$(minikube version --short)" && \
 	  echo "kagent   $$(kagent version | jq -r .kagent_version) (repo pins $$KAGENT_VERSION)" && \
 	  echo "tilt     $$(tilt version)" && echo "ok"
@@ -49,6 +49,18 @@ nuke: ## Delete the cluster and everything in it
 invoke: ## Send PROMPT to AGENT over A2A, e.g. make invoke AGENT=k8s-triage PROMPT="..."
 	hack/invoke.sh "$(AGENT)" "$(PROMPT)"
 
+.PHONY: ask
+ask: ## Ask the company concierge, e.g. make ask PROMPT="How much parental leave do I get?"
+	hack/invoke.sh concierge "$(PROMPT)"
+
+.PHONY: skills
+skills: ## Re-pin the skills library digest after editing skills/ (no push; Tilt pushes)
+	hack/skills-publish.sh --no-push
+
+.PHONY: secrets
+secrets: ## Copy Slack and connector keys from .env into Kubernetes Secrets
+	hack/secrets.sh
+
 .PHONY: sessions
 sessions: ## List agent Sessions (needs the kagent-api port-forward from Tilt)
 	kagent agent session list
@@ -66,9 +78,15 @@ demo-alert: ## Post demo/alert.json to the bridge's Alertmanager-style webhook
 	curl -sS --fail-with-body -H 'Content-Type: application/json' --data @demo/alert.json localhost:$(BRIDGE_PORT)/webhooks/alert | jq .
 
 .PHONY: test
-test: ## Unit tests for the trigger bridge, shellcheck, and a kustomize render
+test: ## Go tests, shellcheck, the skills digest check, and kustomize renders
 	cd triggers/bridge && go test -race ./... && go vet ./...
+	cd company/mcp-kb && go test -race ./... && go vet ./...
+	cd tools/skillpack && go test ./... && go vet ./...
 	@if command -v shellcheck >/dev/null; then shellcheck -x -P hack hack/*.sh; else echo "shellcheck not installed; skipped"; fi
 	kubectl kustomize agents >/dev/null
 	kubectl kustomize triggers/bridge/deploy >/dev/null
+	kubectl kustomize triggers/slack/deploy >/dev/null
+	kubectl kustomize company >/dev/null
+	kubectl kustomize agents/company >/dev/null
+	for c in agents/connectors/*/; do kubectl kustomize "$$c" >/dev/null || exit 1; done
 	@echo ok

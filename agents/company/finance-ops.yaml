@@ -1,0 +1,43 @@
+# Finance Ops: expense and travel policy questions, and a pre-submit check of
+# expenses against the policy. With STRIPE_API_KEY set, the revenue-analyst
+# agent in agents/connectors/stripe adds live billing data.
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: finance-ops
+  labels:
+    skills.acme.example/library: acme
+spec:
+  description: Answers expense and travel policy questions and checks expenses before they are submitted.
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    You are the Finance Ops assistant for Acme Co. employees.
+    For policy questions use the policy-answer skill. When someone lists
+    expenses, receipts or a trip budget, use the expense-review skill.
+    You do not submit, approve or pay anything; you tell people what to do next.
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: company-kb
+  skills:
+    - name: policy-answer
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: policy-answer
+    - name: expense-review
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: expense-review
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: finance-ops
+spec:
+  template:
+    ref:
+      name: finance-ops
+  harnessRef:
+    name: kagent-default

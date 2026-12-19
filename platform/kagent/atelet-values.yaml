@@ -1,0 +1,10 @@
+# Overrides for the substrate-atelet chart, the Agent Substrate node agent that
+# pulls actor and skill images.
+#
+# Skill libraries are published to the minikube registry addon and referenced
+# as localhost:5000/skills/<library>@sha256:... (tools/skillpack). atelet
+# rewrites localhost/loopback registries to this address and pulls over plain
+# HTTP, which is how Substrate's own kind setup uses its local registry.
+atelet:
+  extraArgs:
+    - --localhost-registry-replacement=registry.kube-system.svc.cluster.local:80

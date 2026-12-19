@@ -1,0 +1,12 @@
+# The company handbook as an MCP tool server (company/mcp-kb). It runs in the
+# `company` namespace; agent sandboxes reach it by its full DNS name, which
+# kagent also uses to grant the sandbox egress to it.
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: company-kb
+spec:
+  description: Acme Co. handbook (policies, benefits, IT help, brand and product facts), searchable and citable.
+  url: http://company-kb.company.svc.cluster.local:8080/mcp
+  protocol: STREAMABLE_HTTP
+  timeout: 30s

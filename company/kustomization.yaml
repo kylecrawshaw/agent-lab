@@ -1,0 +1,21 @@
+# The fictional company the internal agents work for: its handbook (Markdown)
+# served over MCP by company-kb. Replace handbook/ with your own pages, or
+# point the company-kb RemoteMCPServer at your real knowledge base.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - mcp-kb/deploy/company-kb.yaml
+configMapGenerator:
+  - name: handbook
+    namespace: company
+    files:
+      - handbook/benefits.md
+      - handbook/brand-guidelines.md
+      - handbook/expense-policy.md
+      - handbook/it-helpdesk.md
+      - handbook/onboarding.md
+      - handbook/parental-leave.md
+      - handbook/product-overview.md
+      - handbook/pto-policy.md
+      - handbook/security-policy.md
+      - handbook/travel-policy.md

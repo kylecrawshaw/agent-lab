@@ -12,6 +12,12 @@
 #   jaeger       OTLP endpoint and trace UI
 #   agents       example Agents (agents/), then agents-ready waits for them
 #   trigger-bridge   Kubernetes Events and webhooks -> agent runs
+#   registry / skills   the minikube registry and the skills library in it
+#   company-kb   an MCP server over the company handbook (company/)
+#   company-agents   people, finance, IT, marketing agents and a concierge
+#   secrets      Slack and connector keys from .env, as Kubernetes Secrets
+#   connector-*  Stripe, Linear and GitHub agents, when their key is in .env
+#   slack-bot    Slack -> agents over Socket Mode, when its tokens are in .env
 #   flaky-api    a crash-looping demo workload (start it by hand)
 #   try-*        buttons that send a prompt, a webhook or an alert
 
@@ -23,6 +29,45 @@ UI_PORT = os.getenv('KAGENT_UI_PORT', '8082')
 API_PORT = os.getenv('KAGENT_API_PORT', '8083')
 JAEGER_PORT = os.getenv('JAEGER_UI_PORT', '16686')
 BRIDGE_PORT = os.getenv('BRIDGE_PORT', '8090')
+REGISTRY_PORT = os.getenv('REGISTRY_PORT', '5000')
+KB_PORT = os.getenv('COMPANY_KB_PORT', '8091')
+
+def dotenv():
+    """Keys in .env (gitignored). Reading it here also reloads the Tiltfile
+    when it changes, so adding a connector key brings that connector up."""
+    env = {}
+    for line in str(read_file('.env', '')).splitlines():
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        key = key.strip()
+        if key.startswith('export '):
+            key = key[len('export '):].strip()
+        value = value.strip()
+        if value[:1] in ('"', "'"):
+            value = value[1:].split(value[0], 1)[0]
+        elif value.startswith('#'):
+            value = ''
+        elif ' #' in value:
+            value = value.split(' #', 1)[0].strip()
+        env[key] = value
+    return env
+
+def objects_of(rendered, skip_kinds=('Deployment',)):
+    """Tilt object selectors (name:kind:namespace) for everything in a
+    rendered YAML stream except workloads, which Tilt groups on its own."""
+    selectors = []
+    for o in decode_yaml_stream(rendered):
+        if o['kind'] in skip_kinds:
+            continue
+        sel = '%s:%s' % (o['metadata']['name'], o['kind'].lower())
+        if o['metadata'].get('namespace'):
+            sel += ':' + o['metadata']['namespace']
+        selectors.append(sel)
+    return selectors
+
+ENV = dotenv()
 
 # Only ever act on the lab cluster.
 allow_k8s_contexts(PROFILE)
@@ -95,11 +140,87 @@ k8s_resource(
     labels=['agents'],
 )
 
+# --- skills library + company agents ---------------------------------------
+
+# The minikube registry addon (hack/cluster-up.sh enables it). Skills are
+# pushed here; atelet pulls them in-cluster (platform/kagent/atelet-values.yaml).
+local_resource(
+    'registry',
+    serve_cmd='hack/port-forward.sh kube-system registry %s:80' % REGISTRY_PORT,
+    readiness_probe=probe(http_get=http_get_action(port=int(REGISTRY_PORT), path='/v2/')),
+    resource_deps=['cluster'],
+    labels=['company'],
+)
+
+# Packs skills/acme into an OCI image, pushes it, and pins its digest in
+# agents/skills-library/skills-digest.yaml. Editing a SKILL.md re-runs this,
+# and the new digest rolls out to every agent that uses the library.
+local_resource(
+    'skills',
+    cmd='hack/skills-publish.sh',
+    deps=['skills', 'tools/skillpack', 'hack/skills-publish.sh'],
+    resource_deps=['registry'],
+    labels=['company'],
+)
+
+custom_build(
+    'company-kb',
+    'docker build -t $EXPECTED_REF company/mcp-kb && minikube -p %s image load $EXPECTED_REF' % PROFILE,
+    deps=['company/mcp-kb'],
+    ignore=['company/mcp-kb/deploy'],
+    disable_push=True,
+)
+company_yaml = kustomize('company')
+k8s_yaml(company_yaml)
+k8s_resource(
+    'company-kb',
+    objects=objects_of(company_yaml, skip_kinds=('Deployment', 'Service')),
+    port_forwards=['%s:8080' % KB_PORT],
+    resource_deps=['cluster'],
+    links=[link('http://localhost:%s/healthz' % KB_PORT, 'company-kb (MCP at /mcp)')],
+    labels=['company'],
+)
+
+company_agents_yaml = kustomize('agents/company')
+k8s_yaml(company_agents_yaml)
+k8s_resource(
+    new_name='company-agents',
+    objects=objects_of(company_agents_yaml),
+    resource_deps=['kagent', 'skills', 'company-kb'],
+    labels=['company'],
+)
+
+# Slack and connector keys from .env -> Secrets. Never committed.
+local_resource(
+    'secrets',
+    cmd='hack/secrets.sh',
+    deps=['.env', 'hack/secrets.sh'],
+    resource_deps=['kagent'],
+    labels=['company'],
+)
+
+# Each connector pack is applied only when its key is in .env.
+CONNECTORS = [('stripe', 'STRIPE_API_KEY'), ('linear', 'LINEAR_API_KEY'), ('github', 'GITHUB_TOKEN')]
+connector_resources = []
+for name, var in CONNECTORS:
+    if not ENV.get(var):
+        print('connector %s: off (set %s in .env to turn it on)' % (name, var))
+        continue
+    connector_yaml = kustomize('agents/connectors/' + name)
+    k8s_yaml(connector_yaml)
+    k8s_resource(
+        new_name='connector-' + name,
+        objects=objects_of(connector_yaml),
+        resource_deps=['secrets', 'skills', 'kagent'],
+        labels=['connectors'],
+    )
+    connector_resources.append('connector-' + name)
+
 # Agents compile and prepare on Substrate before they take work.
 local_resource(
     'agents-ready',
     cmd='kubectl --context %s -n %s wait --for=condition=Ready agent --all --timeout=15m && kubectl --context %s -n %s get agents' % (PROFILE, NS, PROFILE, NS),
-    resource_deps=['agents'],
+    resource_deps=['agents', 'company-agents'] + connector_resources,
     labels=['agents'],
 )
 
@@ -130,6 +251,20 @@ k8s_resource(
     links=[link('http://localhost:%s/webhooks' % BRIDGE_PORT, 'webhook rules')],
     labels=['triggers'],
 )
+
+# Slack -> agents over Socket Mode (no public URL needed). Runs only when both
+# tokens are in .env; see triggers/slack/README.md to create the Slack app.
+if ENV.get('SLACK_BOT_TOKEN') and ENV.get('SLACK_APP_TOKEN'):
+    slack_yaml = kustomize('triggers/slack/deploy')
+    k8s_yaml(slack_yaml)
+    k8s_resource(
+        'slack-bot',
+        objects=objects_of(slack_yaml),
+        resource_deps=['secrets', 'trigger-bridge', 'company-agents'],
+        labels=['triggers'],
+    )
+else:
+    print('slack-bot: off (set SLACK_BOT_TOKEN and SLACK_APP_TOKEN in .env, see triggers/slack/README.md)')
 
 # --- demo + buttons ----------------------------------------------------------
 
@@ -168,6 +303,25 @@ local_resource(
     trigger_mode=TRIGGER_MODE_MANUAL,
     resource_deps=['agents-ready', 'trigger-bridge'],
     labels=['demo'],
+)
+
+local_resource(
+    'try-company',
+    cmd='hack/invoke.sh concierge "I just joined. How many PTO days do I get, and what is the hotel cap for a trip to New York?"',
+    auto_init=False,
+    trigger_mode=TRIGGER_MODE_MANUAL,
+    resource_deps=['agents-ready', 'kagent-api'],
+    labels=['demo'],
+)
+
+cmd_button(
+    'ask-concierge',
+    argv=['sh', '-c', 'hack/invoke.sh concierge "$PROMPT"'],
+    location=location.RESOURCE,
+    resource='company-agents',
+    text='Ask the concierge',
+    icon_name='support_agent',
+    inputs=[text_input('PROMPT', 'Prompt', 'Can I expense a team dinner for six, and who approves it?')],
 )
 
 # A prompt box on the k8s-triage agent: type a question, press the button.

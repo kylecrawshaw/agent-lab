@@ -1,0 +1,65 @@
+# Linear's hosted MCP server, read-only, for a project coordinator that turns
+# issues and projects into status updates for people who don't live in Linear.
+#
+# Needs LINEAR_API_KEY in .env (Linear -> Settings -> Security & access ->
+# Personal API keys). Linear's MCP server accepts the key as a Bearer token,
+# and the /mcp/readonly endpoint only exposes read tools, so this agent cannot
+# change anything in Linear.
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: linear
+spec:
+  description: Linear issues, projects and cycles, read-only (hosted by Linear).
+  url: https://mcp.linear.app/mcp/readonly
+  protocol: STREAMABLE_HTTP
+  timeout: 60s
+  headersFrom:
+    - name: Authorization
+      valueFrom:
+        type: Secret
+        name: mcp-linear
+        key: authorization
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: project-coordinator
+  labels:
+    skills.acme.example/library: acme
+spec:
+  description: Summarizes project status, risks and blockers from Linear for non-engineering stakeholders.
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    You keep Acme Co.'s operations, sales and leadership teams up to date on
+    product work tracked in Linear, in plain language for people who don't use
+    Linear. Look up the issues and projects you are asked about, then explain
+    what is done, what is next, what is late and what needs a decision.
+    Use weekly-update for status posts and meeting-notes for meeting summaries.
+    Quote issue identifiers (like ENG-123) so readers can find them.
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: linear
+  skills:
+    - name: weekly-update
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: weekly-update
+    - name: meeting-notes
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: meeting-notes
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: project-coordinator
+spec:
+  template:
+    ref:
+      name: project-coordinator
+  harnessRef:
+    name: kagent-default

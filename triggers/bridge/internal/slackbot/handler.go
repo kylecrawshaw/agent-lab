@@ -1,0 +1,242 @@
+package slackbot
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kylecrawshaw/inference/triggers/bridge/internal/a2a"
+)
+
+// Inbound is a Slack message the bot was asked to handle, already flattened
+// from an app_mention or message event.
+type Inbound struct {
+	Channel     string
+	ChannelType string // "im" for direct messages
+	User        string
+	Text        string
+	TS          string
+	ThreadTS    string
+	// Mention is true for app_mention events.
+	Mention bool
+}
+
+// Slack is the part of the Slack Web API the handler uses.
+type Slack interface {
+	Reply(ctx context.Context, channel, threadTS, text string) error
+	React(ctx context.Context, channel, ts, emoji string, add bool) error
+}
+
+// Sender delivers one A2A message (normally (*a2a.Client).Send).
+type Sender func(ctx context.Context, userID string, req a2a.Request) (*a2a.Result, error)
+
+type thread struct {
+	agent     string
+	contextID string
+	seen      time.Time
+}
+
+// Handler routes Slack messages to Agents and posts their answers.
+type Handler struct {
+	Config    *Config
+	Slack     Slack
+	Send      Sender
+	BotUserID string
+	Log       *slog.Logger
+
+	mu      sync.Mutex
+	threads map[string]*thread
+	handled map[string]time.Time
+	now     func() time.Time
+}
+
+var mentionRe = regexp.MustCompile(`<@[A-Z0-9]+>`)
+
+// Handle processes one message. It is safe to call concurrently.
+func (h *Handler) Handle(ctx context.Context, in Inbound) {
+	if h.now == nil {
+		h.now = time.Now
+	}
+	if !h.claim(in.Channel + "/" + in.TS) {
+		return // Slack delivers a channel @mention as both app_mention and message
+	}
+	root := in.ThreadTS
+	if root == "" {
+		root = in.TS
+	}
+	key := in.Channel + "/" + root
+	known := h.thread(key)
+
+	// In channels, answer @mentions and follow-ups in threads the bot is
+	// already part of. In DMs, answer everything.
+	if !in.Mention && in.ChannelType != "im" && known == nil {
+		return
+	}
+	if !in.Mention && h.BotUserID != "" && strings.Contains(in.Text, "<@"+h.BotUserID+">") {
+		return // the app_mention event for this message handles it
+	}
+
+	text := strings.TrimSpace(mentionRe.ReplaceAllString(in.Text, ""))
+	agent, text := h.route(in.Channel, text, known)
+	if text == "" || strings.EqualFold(text, "help") {
+		h.reply(ctx, in.Channel, root, h.help())
+		return
+	}
+
+	h.react(ctx, in, "eyes", true)
+	req := a2a.Request{
+		Text:      text,
+		MessageID: messageID(in.Channel, in.TS),
+		Metadata:  map[string]any{"trigger": "slack", "slackChannel": in.Channel, "slackUser": in.User},
+		Wait:      true,
+	}
+	req.Namespace, req.Agent, _ = splitRef(agent)
+	if known != nil && known.agent == agent {
+		req.ContextID = known.contextID
+	}
+	h.Log.Info("slack message", "agent", agent, "channel", in.Channel, "thread", root, "continuing", req.ContextID != "")
+
+	res, err := h.Send(ctx, h.userID(in.User), req)
+	h.react(ctx, in, "eyes", false)
+	if err != nil {
+		h.Log.Error("agent call failed", "agent", agent, "error", err)
+		h.react(ctx, in, "x", true)
+		h.reply(ctx, in.Channel, root, fmt.Sprintf(":warning: I couldn't reach `%s`: %s", agent, err))
+		return
+	}
+	if res.ContextID != "" {
+		h.remember(key, agent, res.ContextID)
+	}
+	h.react(ctx, in, "white_check_mark", true)
+	h.reply(ctx, in.Channel, root, h.format(agent, res))
+}
+
+// route picks the agent: an existing thread keeps its agent, then an
+// "alias:" prefix, then the channel rule, then the default.
+func (h *Handler) route(channel, text string, known *thread) (string, string) {
+	if prefix, rest, ok := strings.Cut(text, ":"); ok && !strings.ContainsAny(prefix, " \t\n") {
+		if agent, ok := h.Config.Aliases[strings.ToLower(prefix)]; ok {
+			return agent, strings.TrimSpace(rest)
+		}
+	}
+	if known != nil {
+		return known.agent, text
+	}
+	if agent, ok := h.Config.Channels[channel]; ok {
+		return agent, text
+	}
+	return h.Config.DefaultAgent, text
+}
+
+func (h *Handler) format(agent string, res *a2a.Result) string {
+	body := toMrkdwn(strings.TrimSpace(res.Text))
+	switch res.State {
+	case "TASK_STATE_INPUT_REQUIRED":
+		note := "This run is waiting for an approval"
+		if h.Config.UIURL != "" {
+			note += " in the kagent UI: " + h.Config.UIURL
+		}
+		body = strings.TrimSpace(body + "\n\n:raised_hand: " + note + ".")
+	case "TASK_STATE_FAILED", "TASK_STATE_REJECTED", "TASK_STATE_CANCELED":
+		body = strings.TrimSpace(fmt.Sprintf(":warning: The run ended as %s.\n%s", strings.ToLower(strings.TrimPrefix(res.State, "TASK_STATE_")), body))
+	}
+	if body == "" {
+		body = "_(no answer)_"
+	}
+	_, name, _ := splitRef(agent)
+	return body + "\n_— " + name + "_"
+}
+
+func (h *Handler) help() string {
+	var b strings.Builder
+	b.WriteString("Ask me anything and I'll pass it to the right agent. Start with a name to pick one, like `finance: what's the hotel limit in NYC?`\n")
+	for _, a := range h.Config.aliasNames() {
+		fmt.Fprintf(&b, "• `%s:` → %s\n", a, h.Config.Aliases[a])
+	}
+	fmt.Fprintf(&b, "Anything else goes to %s. Reply in the thread to keep the conversation going.", h.Config.DefaultAgent)
+	return b.String()
+}
+
+func (h *Handler) userID(slackUser string) string {
+	if h.Config.UserIDMode == "perSlackUser" && slackUser != "" {
+		return "slack:" + slackUser
+	}
+	return h.Config.UserID
+}
+
+func (h *Handler) reply(ctx context.Context, channel, threadTS, text string) {
+	if err := h.Slack.Reply(ctx, channel, threadTS, text); err != nil {
+		h.Log.Error("post reply", "channel", channel, "error", err)
+	}
+}
+
+func (h *Handler) react(ctx context.Context, in Inbound, emoji string, add bool) {
+	if err := h.Slack.React(ctx, in.Channel, in.TS, emoji, add); err != nil {
+		h.Log.Debug("reaction", "emoji", emoji, "error", err)
+	}
+}
+
+func (h *Handler) claim(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.handled == nil {
+		h.handled = map[string]time.Time{}
+	}
+	now := h.now()
+	for k, t := range h.handled {
+		if now.Sub(t) > 10*time.Minute {
+			delete(h.handled, k)
+		}
+	}
+	if _, dup := h.handled[id]; dup {
+		return false
+	}
+	h.handled[id] = now
+	return true
+}
+
+func (h *Handler) thread(key string) *thread {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t, ok := h.threads[key]
+	if !ok || h.now().Sub(t.seen) > h.Config.threadTTL {
+		return nil
+	}
+	cp := *t
+	return &cp
+}
+
+func (h *Handler) remember(key, agent, contextID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.threads == nil {
+		h.threads = map[string]*thread{}
+	}
+	h.threads[key] = &thread{agent: agent, contextID: contextID, seen: h.now()}
+}
+
+// messageID makes Slack's retries idempotent in kagent.
+func messageID(channel, ts string) string {
+	sum := sha256.Sum256([]byte(channel + "/" + ts))
+	return "slack-" + hex.EncodeToString(sum[:])[:32]
+}
+
+var (
+	boldRe    = regexp.MustCompile(`\*\*(.+?)\*\*`)
+	headingRe = regexp.MustCompile(`(?m)^#{1,6}\s+(.+)$`)
+	linkRe    = regexp.MustCompile(`\[([^\]]+)\]\((https?://[^)\s]+)\)`)
+)
+
+// toMrkdwn converts the common Markdown an LLM writes into Slack mrkdwn.
+func toMrkdwn(s string) string {
+	s = headingRe.ReplaceAllString(s, "*$1*")
+	s = boldRe.ReplaceAllString(s, "*$1*")
+	s = linkRe.ReplaceAllString(s, "<$2|$1>")
+	return s
+}

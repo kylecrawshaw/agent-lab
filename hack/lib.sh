@@ -28,6 +28,7 @@ KAGENT_UI_PORT="${KAGENT_UI_PORT:-8082}"
 KAGENT_API_PORT="${KAGENT_API_PORT:-8083}"
 JAEGER_UI_PORT="${JAEGER_UI_PORT:-16686}"
 BRIDGE_PORT="${BRIDGE_PORT:-8090}"
+REGISTRY_PORT="${REGISTRY_PORT:-5000}"
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*" >&2; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }

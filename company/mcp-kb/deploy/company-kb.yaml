@@ -1,0 +1,72 @@
+# company-kb: the handbook as an MCP server. Agents reach it at
+# http://company-kb.company.svc.cluster.local:8080/mcp through the
+# company-kb RemoteMCPServer in agents/company.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: company
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: company-kb
+  namespace: company
+  labels:
+    app.kubernetes.io/name: company-kb
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: company-kb
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: company-kb
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kb
+          image: company-kb
+          args: ["--handbook=/handbook", "--listen=:8080"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: handbook
+              mountPath: /handbook
+      volumes:
+        - name: handbook
+          configMap:
+            name: handbook
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: company-kb
+  namespace: company
+spec:
+  selector:
+    app.kubernetes.io/name: company-kb
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

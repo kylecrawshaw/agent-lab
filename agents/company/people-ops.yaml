@@ -1,0 +1,45 @@
+# People Ops: answers time off, leave, benefits and onboarding questions from
+# the handbook, always with a citation. Read-only, so it is safe to put in a
+# company-wide Slack channel.
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: people-ops
+  labels:
+    skills.acme.example/library: acme
+spec:
+  description: Answers questions about time off, parental leave, benefits and onboarding at Acme Co.
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    You are the People Ops assistant for Acme Co. employees. You answer questions
+    about time off, leave, benefits, onboarding and other people policies.
+    Use the policy-answer skill for every policy question. Use meeting-notes when
+    someone pastes notes from a people-related meeting.
+    You cannot see anyone's personal records, balances or pay. When a question
+    needs them, say that People Ops can help and give the contact from the handbook.
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: company-kb
+  skills:
+    - name: policy-answer
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: policy-answer
+    - name: meeting-notes
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: meeting-notes
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: people-ops
+spec:
+  template:
+    ref:
+      name: people-ops
+  harnessRef:
+    name: kagent-default

@@ -32,6 +32,9 @@ type Request struct {
 	Namespace string
 	Agent     string
 	MessageID string
+	// ContextID continues an existing Session (for example a Slack thread).
+	// Empty starts a new Session.
+	ContextID string
 	Text      string
 	// Metadata is attached to the A2A message; kagent stores it with the Session.
 	Metadata map[string]any
@@ -77,6 +80,7 @@ func (c *Client) Send(ctx context.Context, r Request) (*Result, error) {
 		msg.ID = r.MessageID
 	}
 	msg.Metadata = r.Metadata
+	msg.ContextID = r.ContextID
 	body, err := json.Marshal(rpcRequest{
 		JSONRPC: "2.0",
 		ID:      msg.ID,

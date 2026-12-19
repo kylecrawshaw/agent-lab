@@ -13,3 +13,7 @@ install:
     # substrate-atelet,substrate-podcert} and the ateworker-gvisor image.
     # kagent 1.0.2 is built against Substrate 1.0.0.
     version: 1.0.0
+  atelet:
+    # Agent Substrate's node agent. atelet-values.yaml lets it pull skill
+    # images from the minikube registry addon (see skills/README.md).
+    valuesFiles: [atelet-values.yaml]
