@@ -16,14 +16,20 @@ import (
 	a2atypes "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
+	"github.com/slack-go/slack"
+
 	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/a2a"
 )
 
-type posted struct{ channel, thread, text, as string }
+type posted struct {
+	channel, thread, text, as string
+	blocks                    []slack.Block
+}
 
 type fakeSlack struct {
 	mu        sync.Mutex
 	replies   []posted
+	updates   []posted
 	reactions []string
 	titles    []string
 }
@@ -31,7 +37,7 @@ type fakeSlack struct {
 func (f *fakeSlack) Reply(_ context.Context, channel, threadTS, text, as string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.replies = append(f.replies, posted{channel, threadTS, text, as})
+	f.replies = append(f.replies, posted{channel: channel, thread: threadTS, text: text, as: as})
 	return nil
 }
 
@@ -64,12 +70,24 @@ type fakeKagent struct {
 	users    []string
 	sessions int
 	state    a2atypes.TaskState
+	// approval, when set, is the HITL payload of an input-required pause.
+	approval map[string]any
 }
 
 func (f *fakeKagent) SendMessage(_ context.Context, req *a2atypes.SendMessageRequest) (a2atypes.SendMessageResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, req)
+	if req.Message.TaskID != "" { // a decision on a paused task
+		return &a2atypes.Task{ID: req.Message.TaskID, ContextID: req.Message.ContextID, Status: a2atypes.TaskStatus{State: a2atypes.TaskStateCompleted},
+			Artifacts: []*a2atypes.Artifact{{Parts: a2atypes.ContentParts{a2atypes.NewTextPart("resumed")}}}}, nil
+	}
+	if f.state == a2atypes.TaskStateInputRequired && f.approval != nil {
+		status := a2atypes.NewMessage(a2atypes.MessageRoleAgent, a2atypes.NewTextPart("Allow these calls?"))
+		status.Extensions = []string{a2a.HITLExtensionURI}
+		status.Metadata = map[string]any{a2a.HITLExtensionURI: f.approval}
+		return &a2atypes.Task{ID: "t", ContextID: "ctx-1", Status: a2atypes.TaskStatus{State: f.state, Message: status}}, nil
+	}
 	ctxID := req.Message.ContextID
 	if ctxID == "" {
 		f.sessions++
@@ -116,6 +134,9 @@ func setup(t *testing.T) (*Handler, *fakeSlack, *fakeKagent) {
 		Slack:     fs,
 		BotUserID: "UBOT",
 		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Respond: func(ctx context.Context, userID string, req a2a.Response) (*a2a.Result, error) {
+			return (&a2a.Client{GatewayURL: srv.URL, UserID: userID}).Respond(ctx, req)
+		},
 		Send: func(ctx context.Context, userID string, req a2a.Request) (*a2a.Result, error) {
 			return (&a2a.Client{GatewayURL: srv.URL, UserID: userID}).Send(ctx, req)
 		},
@@ -264,5 +285,163 @@ func TestConfigValidation(t *testing.T) {
 	}
 	if got := toMrkdwn("## Title\nSee [the policy](https://acme.example/pto) and **this**"); got != "*Title*\nSee <https://acme.example/pto|the policy> and *this*" {
 		t.Errorf("toMrkdwn = %q", got)
+	}
+}
+
+func (f *fakeSlack) ReplyBlocks(_ context.Context, channel, threadTS, text, as string, blocks []slack.Block) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replies = append(f.replies, posted{channel, threadTS, text, as, blocks})
+	return nil
+}
+
+func (f *fakeSlack) UpdateMessage(_ context.Context, channel, ts, text string, blocks []slack.Block) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updates = append(f.updates, posted{channel: channel, thread: ts, text: text, blocks: blocks})
+	return nil
+}
+
+// approvalPayload is a tool_approval_request for tools no code here knows about.
+func approvalPayload() map[string]any {
+	return map[string]any{
+		"type": "tool_approval_request",
+		"hint": "Allow these calls?",
+		"tools": []any{
+			map[string]any{"id": "tool-1", "name": "refund_create", "args": map[string]any{"amount": 500, "note": "<!channel>"}},
+			map[string]any{"id": "tool-2", "name": "mystery_server_tool"},
+		},
+	}
+}
+
+func pausedRun(t *testing.T) (*Handler, *fakeSlack, *fakeKagent, Action) {
+	t.Helper()
+	h, fs, fk := setup(t)
+	fk.state = a2atypes.TaskStateInputRequired
+	fk.approval = approvalPayload()
+	h.Handle(context.Background(), Inbound{Channel: "D9", ChannelType: "im", User: "UREQ", Text: "finance: refund order 7", TS: "9.1"})
+	if len(fs.replies) != 1 || len(fs.replies[0].blocks) != 2 {
+		t.Fatalf("want one message with blocks, got %+v", fs.replies)
+	}
+	actions, ok := fs.replies[0].blocks[1].(*slack.ActionBlock)
+	if !ok || len(actions.Elements.ElementSet) != 2 {
+		t.Fatalf("second block = %#v", fs.replies[0].blocks[1])
+	}
+	approve := actions.Elements.ElementSet[0].(*slack.ButtonBlockElement)
+	return h, fs, fk, Action{Channel: "D9", MessageTS: "9.2", ThreadTS: "9.1", User: "UREQ", ActionID: ActionApprove, Value: approve.Value}
+}
+
+func TestApprovalButtonsListEveryPendingCall(t *testing.T) {
+	_, fs, _, _ := pausedRun(t)
+	text := fs.replies[0].text
+	for _, want := range []string{"*Approval needed*", "Allow these calls?", "`refund_create`", "`mystery_server_tool`", "&lt;!channel&gt;"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("approval text lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "<!channel>") {
+		t.Errorf("tool arguments must not reach Slack as markup:\n%s", text)
+	}
+	if fs.replies[0].as != "finance-ops" {
+		t.Errorf("posted as %q", fs.replies[0].as)
+	}
+}
+
+func TestApproveResumesTheSameTask(t *testing.T) {
+	h, fs, fk, act := pausedRun(t)
+	h.HandleAction(context.Background(), act)
+
+	last := fk.calls[len(fk.calls)-1].Message
+	if last.TaskID != "t" || last.ContextID != "ctx-1" {
+		t.Errorf("decision must continue the task: %q/%q", last.TaskID, last.ContextID)
+	}
+	payload, _ := last.Metadata[a2a.HITLExtensionURI].(map[string]any)
+	approvals, _ := payload["approvals"].([]any)
+	if payload["type"] != "tool_approval_response" || len(approvals) != 2 {
+		t.Fatalf("payload = %#v", payload)
+	}
+	for i, id := range []string{"tool-1", "tool-2"} {
+		a := approvals[i].(map[string]any)
+		if a["id"] != id || a["approved"] != true {
+			t.Errorf("approval %d = %#v", i, a)
+		}
+	}
+	if len(fs.updates) != 1 || !strings.Contains(fs.updates[0].text, "Approved by <@UREQ>") || len(fs.updates[0].blocks) != 1 {
+		t.Errorf("buttons should be replaced by the verdict: %+v", fs.updates)
+	}
+	if got := fs.replies[len(fs.replies)-1].text; !strings.HasPrefix(got, "resumed") {
+		t.Errorf("result not posted: %q", got)
+	}
+	// A second click on the same message does nothing.
+	n := len(fk.calls)
+	h.HandleAction(context.Background(), act)
+	if len(fk.calls) != n {
+		t.Errorf("a repeated click sent another decision")
+	}
+}
+
+func TestRejectCarriesAReason(t *testing.T) {
+	h, _, fk, act := pausedRun(t)
+	act.ActionID = ActionReject
+	h.HandleAction(context.Background(), act)
+	payload, _ := fk.calls[len(fk.calls)-1].Message.Metadata[a2a.HITLExtensionURI].(map[string]any)
+	a := payload["approvals"].([]any)[0].(map[string]any)
+	if a["approved"] != false || a["rejection_reason"] != "Rejected in Slack by UREQ" {
+		t.Errorf("rejection = %#v", a)
+	}
+}
+
+func TestOnlyAllowedUsersDecide(t *testing.T) {
+	h, fs, fk, act := pausedRun(t)
+	n := len(fk.calls)
+	act.User = "UOTHER"
+	h.HandleAction(context.Background(), act)
+	if len(fk.calls) != n || len(fs.updates) != 0 {
+		t.Fatalf("a stranger decided: calls %d updates %d", len(fk.calls)-n, len(fs.updates))
+	}
+	if got := fs.replies[len(fs.replies)-1].text; !strings.Contains(got, "<@UOTHER> can't decide") || !strings.Contains(got, "<@UREQ>") {
+		t.Errorf("refusal = %q", got)
+	}
+	// The refusal did not use up the click: an approver can still decide.
+	h.Config.Approvers = []string{"UOTHER"}
+	h.HandleAction(context.Background(), act)
+	if len(fk.calls) != n+1 {
+		t.Errorf("allow-listed approver could not decide")
+	}
+}
+
+func TestRequesterCanBeExcluded(t *testing.T) {
+	c := &Config{Approvers: []string{"UBOSS"}}
+	no := false
+	if !c.canApprove("UREQ", "UREQ") || !c.canApprove("UREQ", "UBOSS") || c.canApprove("UREQ", "UX") || c.canApprove("UREQ", "") {
+		t.Error("default: requester and approvers only")
+	}
+	c.RequesterCanApprove = &no
+	if c.canApprove("UREQ", "UREQ") || !c.canApprove("UREQ", "UBOSS") {
+		t.Error("requesterCanApprove=false: approvers only")
+	}
+	if _, err := ParseConfig([]byte("defaultAgent: kagent/x\nrequesterCanApprove: false\n")); err == nil {
+		t.Error("nobody could approve; want an error")
+	}
+}
+
+func TestPerUserApprovalRunsAsRequester(t *testing.T) {
+	h, _, fk, act := pausedRun(t)
+	h.Config.UserIDMode = "perSlackUser"
+	h.Config.Approvers = []string{"UBOSS"}
+	act.User = "UBOSS"
+	h.HandleAction(context.Background(), act)
+	if got := fk.users[len(fk.users)-1]; got != "slack:UREQ" {
+		t.Errorf("decision ran as %q, want the requester's kagent user", got)
+	}
+}
+
+func TestUnreadablePauseLinksTheUI(t *testing.T) {
+	h, fs, fk := setup(t)
+	fk.state = a2atypes.TaskStateInputRequired
+	fk.approval = map[string]any{"type": "ask_user_request", "id": "q1"}
+	h.Handle(context.Background(), Inbound{Channel: "D9", ChannelType: "im", User: "U9", Text: "k8s: scale it", TS: "9.1"})
+	if len(fs.replies[0].blocks) != 0 || !strings.Contains(fs.replies[0].text, "waiting for an approval in the kagent UI: http://localhost:8082") {
+		t.Errorf("want the UI link, got %+v", fs.replies[0])
 	}
 }

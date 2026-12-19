@@ -24,6 +24,16 @@ import (
 // treated as A2A 0.3, which kagent 1.0 refuses with JSON-RPC error -32009.
 const protocolVersion = "1.0"
 
+// HITLExtensionURI is kagent's human-in-the-loop A2A extension. A client that
+// lists it in A2A-Extensions receives a typed request when a run pauses, and
+// answers on the same task (kagent docs/architecture/human-in-the-loop.md).
+const HITLExtensionURI = "https://kagent.dev/extensions/hitl/v1"
+
+const (
+	hitlToolApprovalRequest  = "tool_approval_request"
+	hitlToolApprovalResponse = "tool_approval_response"
+)
+
 // Client talks to the kagent A2A gateway.
 type Client struct {
 	GatewayURL string
@@ -44,6 +54,47 @@ type Request struct {
 	Metadata map[string]any
 	// Wait blocks until the task finishes instead of returning once accepted.
 	Wait bool
+	// HITL activates the kagent HITL extension, so a run that pauses for a
+	// tool approval returns the pending calls in Result.Approval.
+	HITL bool
+}
+
+// PendingTool is one tool call that waits for a human decision. Which tools
+// pause is decided by the Agent's MCP bindings (requireApproval), so nothing
+// here is specific to a tool or an MCP server.
+type PendingTool struct {
+	ID     string         `json:"id"`
+	CallID string         `json:"call_id,omitempty"`
+	Name   string         `json:"name"`
+	Args   map[string]any `json:"args,omitempty"`
+}
+
+// Approval is a pause for tool approval, read from an input-required task.
+type Approval struct {
+	Hint  string
+	Tools []PendingTool
+	// Subagent names the child agent whose calls these are, for a nested pause.
+	Subagent string
+}
+
+// Decision is the answer to one pending tool call.
+type Decision struct {
+	ID              string `json:"id"`
+	Approved        bool   `json:"approved"`
+	RejectionReason string `json:"rejection_reason,omitempty"`
+}
+
+// Response answers a task that paused for tool approval. It continues the same
+// task and Session; kagent rejects a response that does not decide every
+// pending call exactly once.
+type Response struct {
+	Namespace string
+	Agent     string
+	MessageID string
+	TaskID    string
+	ContextID string
+	Decisions []Decision
+	Metadata  map[string]any
 }
 
 // Result is the part of the A2A response a trigger cares about.
@@ -53,6 +104,10 @@ type Result struct {
 	State     string `json:"state,omitempty"`
 	// Text is the final agent text when the call waited for completion.
 	Text string `json:"text,omitempty"`
+	// Approval is set when the task paused for tool approval and the request
+	// could be read. It is nil for any other pause (a question for the user,
+	// say) and when the client did not activate HITL.
+	Approval *Approval `json:"approval,omitempty"`
 }
 
 type rpcRequest struct {
@@ -85,24 +140,61 @@ func (c *Client) Send(ctx context.Context, r Request) (*Result, error) {
 	}
 	msg.Metadata = r.Metadata
 	msg.ContextID = r.ContextID
+	return c.post(ctx, r.Namespace, r.Agent, msg, r.Wait, r.HITL)
+}
+
+// Respond answers a task that paused for tool approval and waits for the run
+// to finish or pause again.
+func (c *Client) Respond(ctx context.Context, r Response) (*Result, error) {
+	if r.TaskID == "" || len(r.Decisions) == 0 {
+		return nil, fmt.Errorf("a2a %s: a response needs a task id and at least one decision", r.Agent)
+	}
+	text := "Approved"
+	for _, d := range r.Decisions {
+		if !d.Approved {
+			text = "Rejected"
+		}
+	}
+	msg := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart(text))
+	if r.MessageID != "" {
+		msg.ID = r.MessageID
+	}
+	msg.TaskID = a2a.TaskID(r.TaskID)
+	msg.ContextID = r.ContextID
+	msg.Extensions = []string{HITLExtensionURI}
+	msg.Metadata = map[string]any{}
+	for k, v := range r.Metadata {
+		msg.Metadata[k] = v
+	}
+	msg.Metadata[HITLExtensionURI] = map[string]any{
+		"type":      hitlToolApprovalResponse,
+		"approvals": r.Decisions,
+	}
+	return c.post(ctx, r.Namespace, r.Agent, msg, true, true)
+}
+
+func (c *Client) post(ctx context.Context, namespace, agent string, msg *a2a.Message, wait, hitl bool) (*Result, error) {
 	body, err := json.Marshal(rpcRequest{
 		JSONRPC: "2.0",
 		ID:      msg.ID,
 		Method:  "SendMessage",
 		Params: &a2a.SendMessageRequest{
 			Message: msg,
-			Config:  &a2a.SendMessageConfig{ReturnImmediately: !r.Wait},
+			Config:  &a2a.SendMessageConfig{ReturnImmediately: !wait},
 		},
 	})
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Endpoint(r.Namespace, r.Agent), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Endpoint(namespace, agent), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("A2A-Version", protocolVersion)
+	if hitl {
+		req.Header.Set("A2A-Extensions", HITLExtensionURI)
+	}
 	if c.UserID != "" {
 		req.Header.Set("X-User-Id", c.UserID)
 	}
@@ -120,17 +212,17 @@ func (c *Client) Send(ctx context.Context, r Request) (*Result, error) {
 		return nil, err
 	}
 	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("a2a %s: HTTP %d: %s", r.Agent, resp.StatusCode, strings.TrimSpace(string(raw)))
+		return nil, fmt.Errorf("a2a %s: HTTP %d: %s", agent, resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	var out rpcResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("a2a %s: decode response: %w", r.Agent, err)
+		return nil, fmt.Errorf("a2a %s: decode response: %w", agent, err)
 	}
 	if out.Error != nil {
-		return nil, fmt.Errorf("a2a %s: rpc error %d: %s", r.Agent, out.Error.Code, out.Error.Message)
+		return nil, fmt.Errorf("a2a %s: rpc error %d: %s", agent, out.Error.Code, out.Error.Message)
 	}
 	if out.Result == nil {
-		return nil, fmt.Errorf("a2a %s: empty result", r.Agent)
+		return nil, fmt.Errorf("a2a %s: empty result", agent)
 	}
 	return summarise(out.Result.Event), nil
 }
@@ -147,6 +239,9 @@ func summarise(ev a2a.Event) *Result {
 			parts = texts(v.Status.Message.Parts)
 		}
 		res.Text = strings.Join(parts, "\n")
+		if v.Status.State == a2a.TaskStateInputRequired {
+			res.Approval = parseApproval(v.Status.Message)
+		}
 		return res
 	case *a2a.Message:
 		return &Result{ContextID: v.ContextID, TaskID: string(v.TaskID), Text: strings.Join(texts(v.Parts), "\n")}
@@ -163,4 +258,46 @@ func texts(parts a2a.ContentParts) []string {
 		}
 	}
 	return out
+}
+
+// parseApproval reads a tool_approval_request from the status message of a
+// paused task, or returns nil when the pause is anything else or malformed.
+// It lists whatever tools the runtime paused, from any MCP server.
+func parseApproval(m *a2a.Message) *Approval {
+	if m == nil {
+		return nil
+	}
+	raw, ok := m.Metadata[HITLExtensionURI].(map[string]any)
+	if !ok || raw["type"] != hitlToolApprovalRequest {
+		return nil
+	}
+	enc, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var req struct {
+		Hint   string        `json:"hint"`
+		Tools  []PendingTool `json:"tools"`
+		Nested *struct {
+			SubagentName string        `json:"subagent_name"`
+			Tools        []PendingTool `json:"tools"`
+		} `json:"nested"`
+	}
+	if json.Unmarshal(enc, &req) != nil {
+		return nil
+	}
+	a := &Approval{Hint: req.Hint, Tools: req.Tools}
+	// kagent checks a decision against the child's tools for a nested pause.
+	if req.Nested != nil && len(req.Nested.Tools) > 0 {
+		a.Tools, a.Subagent = req.Nested.Tools, req.Nested.SubagentName
+	}
+	if len(a.Tools) == 0 {
+		return nil
+	}
+	for _, t := range a.Tools {
+		if t.ID == "" {
+			return nil // a decision names every call by id
+		}
+	}
+	return a
 }

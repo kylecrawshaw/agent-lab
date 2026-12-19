@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/slack-go/slack"
+
 	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/a2a"
 )
 
@@ -36,10 +38,18 @@ type Slack interface {
 	// It only works there, so callers treat an error as "not such a thread".
 	SetTitle(ctx context.Context, channel, threadTS, title string) error
 	React(ctx context.Context, channel, ts, emoji string, add bool) error
+	// ReplyBlocks posts a Block Kit message in a thread; text is the fallback
+	// shown in notifications.
+	ReplyBlocks(ctx context.Context, channel, threadTS, text, as string, blocks []slack.Block) error
+	// UpdateMessage replaces a message the bot posted.
+	UpdateMessage(ctx context.Context, channel, ts, text string, blocks []slack.Block) error
 }
 
 // Sender delivers one A2A message (normally (*a2a.Client).Send).
 type Sender func(ctx context.Context, userID string, req a2a.Request) (*a2a.Result, error)
+
+// Responder answers a run that paused for tool approval (normally (*a2a.Client).Respond).
+type Responder func(ctx context.Context, userID string, req a2a.Response) (*a2a.Result, error)
 
 type thread struct {
 	agent     string
@@ -52,6 +62,7 @@ type Handler struct {
 	Config    *Config
 	Slack     Slack
 	Send      Sender
+	Respond   Responder
 	BotUserID string
 	Log       *slog.Logger
 
@@ -103,6 +114,7 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 		MessageID: messageID(in.Channel, in.TS),
 		Metadata:  map[string]any{"trigger": "slack", "slackChannel": in.Channel, "slackUser": in.User},
 		Wait:      true,
+		HITL:      true,
 	}
 	req.Namespace, req.Agent, _ = splitRef(agent)
 	if known != nil && known.agent == agent {
@@ -129,7 +141,7 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 		h.remember(key, agent, res.ContextID)
 	}
 	h.react(ctx, in, "white_check_mark", true)
-	h.reply(ctx, in.Channel, root, h.format(agent, res), req.Agent)
+	h.present(ctx, in.Channel, root, agent, in.User, res)
 }
 
 // route picks the agent: an existing thread keeps its agent, then an
