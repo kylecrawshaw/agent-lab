@@ -26,6 +26,7 @@ type fakeSlack struct {
 	replies   []posted
 	reactions []string
 	titles    []string
+	statuses  []string
 }
 
 func (f *fakeSlack) Reply(_ context.Context, channel, threadTS, text, as string) error {
@@ -39,6 +40,13 @@ func (f *fakeSlack) SetTitle(_ context.Context, channel, threadTS, title string)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.titles = append(f.titles, channel+"/"+threadTS+" "+title)
+	return nil
+}
+
+func (f *fakeSlack) SetStatus(_ context.Context, channel, threadTS, status string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.statuses = append(f.statuses, channel+"/"+threadTS+" "+status)
 	return nil
 }
 
@@ -166,6 +174,9 @@ func TestMentionRoutesToConciergeAndThreadContinues(t *testing.T) {
 	if len(fs.titles) != 0 {
 		t.Errorf("channel threads have no title, got %v", fs.titles)
 	}
+	if len(fs.statuses) != 0 {
+		t.Errorf("channel threads have no status, got %v", fs.statuses)
+	}
 	if strings.Join(fs.reactions[:3], ",") != "+eyes,-eyes,+white_check_mark" {
 		t.Errorf("reactions = %v", fs.reactions)
 	}
@@ -203,6 +214,11 @@ func TestDMThreadIsTitledWithItsAgent(t *testing.T) {
 	}
 	if strings.Join(fs.titles, "|") != strings.Join(want, "|") {
 		t.Errorf("titles = %q\n   want %q", fs.titles, want)
+	}
+	// Three agent calls, each set then cleared; "help" never reaches an agent.
+	wantStatus := []string{"D1/1.0 is thinking...", "D1/1.0 "}
+	if len(fs.statuses) != 6 || strings.Join(fs.statuses[:2], "|") != strings.Join(wantStatus, "|") {
+		t.Errorf("statuses = %q, want 3 pairs of %q", fs.statuses, wantStatus)
 	}
 	as := []string{}
 	for _, r := range fs.replies {
