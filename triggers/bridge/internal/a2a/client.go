@@ -32,6 +32,8 @@ const HITLExtensionURI = "https://kagent.dev/extensions/hitl/v1"
 const (
 	hitlToolApprovalRequest  = "tool_approval_request"
 	hitlToolApprovalResponse = "tool_approval_response"
+	hitlAskUserRequest       = "ask_user_request"
+	hitlAskUserResponse      = "ask_user_response"
 )
 
 // Client talks to the kagent A2A gateway.
@@ -84,6 +86,38 @@ type Decision struct {
 	RejectionReason string `json:"rejection_reason,omitempty"`
 }
 
+// QuestionItem is one question of an ask_user pause. No Choices means the
+// agent wants free text; Multiple lets the person pick several choices.
+type QuestionItem struct {
+	Question string   `json:"question"`
+	Choices  []string `json:"choices,omitempty"`
+	Multiple bool     `json:"multiple,omitempty"`
+}
+
+// Question is a pause on kagent's built-in ask_user tool, read from an
+// input-required task. Answers go back in the same order as Items.
+type Question struct {
+	ID    string
+	Hint  string
+	Items []QuestionItem
+	// Subagent names the child agent that asked, for a nested pause.
+	Subagent string
+}
+
+// Answer answers a task that paused on ask_user. Answers holds one entry per
+// question, in the order asked; each entry is the chosen choices, or the
+// typed text as a single element. kagent pairs them by position.
+type Answer struct {
+	Namespace string
+	Agent     string
+	MessageID string
+	TaskID    string
+	ContextID string
+	RequestID string
+	Answers   [][]string
+	Metadata  map[string]any
+}
+
 // Response answers a task that paused for tool approval. It continues the same
 // task and Session; kagent rejects a response that does not decide every
 // pending call exactly once.
@@ -108,6 +142,9 @@ type Result struct {
 	// could be read. It is nil for any other pause (a question for the user,
 	// say) and when the client did not activate HITL.
 	Approval *Approval `json:"approval,omitempty"`
+	// Question is set when the task paused on ask_user and the request could
+	// be read. Approval and Question are never both set.
+	Question *Question `json:"question,omitempty"`
 	// Paused lists the Sessions this run started on other Agents (with the
 	// kagent API's invoke_agent tool) that came back waiting for input. The
 	// run itself usually completes, so its state does not show them.
@@ -187,6 +224,41 @@ func (c *Client) Respond(ctx context.Context, r Response) (*Result, error) {
 	msg.Metadata[HITLExtensionURI] = map[string]any{
 		"type":      hitlToolApprovalResponse,
 		"approvals": r.Decisions,
+	}
+	return c.post(ctx, r.Namespace, r.Agent, msg, true, true)
+}
+
+// Answer sends the answers to an ask_user pause on the same task and Session
+// and waits for the run to finish or pause again. The caller checks the
+// answers against the question first: kagent refuses an incomplete response.
+func (c *Client) Answer(ctx context.Context, r Answer) (*Result, error) {
+	if r.TaskID == "" || r.RequestID == "" || len(r.Answers) == 0 {
+		return nil, fmt.Errorf("a2a %s: an answer needs a task id, a request id and at least one answer", r.Agent)
+	}
+	answers := make([]map[string]any, 0, len(r.Answers))
+	texts := make([]string, 0, len(r.Answers))
+	for _, a := range r.Answers {
+		if len(a) == 0 {
+			return nil, fmt.Errorf("a2a %s: every question needs an answer", r.Agent)
+		}
+		answers = append(answers, map[string]any{"answer": a})
+		texts = append(texts, strings.Join(a, ", "))
+	}
+	msg := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart(strings.Join(texts, "; ")))
+	if r.MessageID != "" {
+		msg.ID = r.MessageID
+	}
+	msg.TaskID = a2a.TaskID(r.TaskID)
+	msg.ContextID = r.ContextID
+	msg.Extensions = []string{HITLExtensionURI}
+	msg.Metadata = map[string]any{}
+	for k, v := range r.Metadata {
+		msg.Metadata[k] = v
+	}
+	msg.Metadata[HITLExtensionURI] = map[string]any{
+		"type":    hitlAskUserResponse,
+		"id":      r.RequestID,
+		"answers": answers,
 	}
 	return c.post(ctx, r.Namespace, r.Agent, msg, true, true)
 }
@@ -286,6 +358,9 @@ func summarise(ev a2a.Event) *Result {
 		res.Text = strings.Join(parts, "\n")
 		if v.Status.State == a2a.TaskStateInputRequired {
 			res.Approval = parseApproval(v.Status.Message)
+			if res.Approval == nil {
+				res.Question = parseQuestion(v.Status.Message)
+			}
 		}
 		res.Paused = pausedHandoffs(v.Artifacts)
 		return res
@@ -349,6 +424,43 @@ func parseApproval(m *a2a.Message) *Approval {
 		}
 	}
 	return a
+}
+
+// parseQuestion reads an ask_user_request from the status message of a
+// paused task, or returns nil when the pause is anything else or malformed.
+func parseQuestion(m *a2a.Message) *Question {
+	if m == nil {
+		return nil
+	}
+	raw, ok := m.Metadata[HITLExtensionURI].(map[string]any)
+	if !ok || raw["type"] != hitlAskUserRequest {
+		return nil
+	}
+	enc, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var req struct {
+		ID        string         `json:"id"`
+		Hint      string         `json:"hint"`
+		Questions []QuestionItem `json:"questions"`
+		Nested    *struct {
+			SubagentName string `json:"subagent_name"`
+		} `json:"nested"`
+	}
+	if json.Unmarshal(enc, &req) != nil || req.ID == "" || len(req.Questions) == 0 {
+		return nil
+	}
+	for _, q := range req.Questions {
+		if strings.TrimSpace(q.Question) == "" {
+			return nil
+		}
+	}
+	q := &Question{ID: req.ID, Hint: req.Hint, Items: req.Questions}
+	if req.Nested != nil {
+		q.Subagent = req.Nested.SubagentName
+	}
+	return q
 }
 
 // pausedHandoffs finds invoke_agent calls whose Session came back waiting for

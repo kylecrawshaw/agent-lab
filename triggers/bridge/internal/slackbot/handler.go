@@ -50,7 +50,24 @@ type Slack interface {
 	Ephemeral(ctx context.Context, channel, user, threadTS, text string) error
 	// UpdateMessage replaces a message the bot posted.
 	UpdateMessage(ctx context.Context, channel, ts, text string, blocks []slack.Block) error
+	// ReplyTurn posts an agent's answer in a thread, tagged with Slack message
+	// metadata that names the agent and kagent Session, so the thread can be
+	// picked up again after a restart.
+	ReplyTurn(ctx context.Context, channel, threadTS, text, as string, turn Turn) error
+	// ThreadTurn finds the newest Turn tag in a thread. ok is false when the
+	// thread has none.
+	ThreadTurn(ctx context.Context, channel, threadTS string) (turn Turn, ok bool, err error)
 }
+
+// Turn is the metadata on each answer the bot posts: which agent answered
+// and which kagent Session (A2A contextId) the thread continues.
+type Turn struct {
+	Agent     string `json:"agent"`
+	ContextID string `json:"context_id"`
+}
+
+// TurnEventType is the Slack message metadata event type of a Turn.
+const TurnEventType = "agentlab_turn"
 
 // Sender delivers one A2A message (normally (*a2a.Client).Send).
 type Sender func(ctx context.Context, userID string, req a2a.Request) (*a2a.Result, error)
@@ -73,6 +90,8 @@ type Handler struct {
 	Slack   Slack
 	Send    Sender
 	Respond Responder
+	// Answer answers an ask_user pause. Nil leaves questions to the kagent UI.
+	Answer Answerer
 	// Task lets the bot show approval buttons for a Session that the agent it
 	// asked started on another Agent. Nil leaves those to the agent's reply.
 	Task      TaskReader
@@ -88,6 +107,12 @@ type Handler struct {
 	// waiting holds the reminder and timeout timers of each pending approval,
 	// by channel/ts of its message. A restart loses them; the buttons still work.
 	waiting map[string]*waiter
+	// questions holds the single free-text question each thread waits on, so
+	// a typed reply can answer it. A restart forgets them; the form still works.
+	questions map[string]pendingQuestion
+	// noTurn remembers threads that had no Turn tag, so an unrelated channel
+	// thread is looked up at most once in a while.
+	noTurn map[string]time.Time
 	// statusErrs remembers the Slack errors already logged for status and
 	// title calls, so each one is reported once at Warn and not per message.
 	statusErrs map[string]bool
@@ -107,6 +132,9 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 	}
 	key := in.Channel + "/" + root
 	known := h.thread(key)
+	if known == nil && in.ThreadTS != "" {
+		known = h.recover(ctx, in.Channel, in.ThreadTS, key)
+	}
 
 	// In channels, answer @mentions and follow-ups in threads the bot is
 	// already part of. In DMs, answer everything.
@@ -124,6 +152,11 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 	}
 
 	text := strings.TrimSpace(mentionRe.ReplaceAllString(in.Text, ""))
+	// The run in this thread waits on one free-text question: this reply
+	// is the answer, not a new turn.
+	if h.typedAnswer(ctx, in, key, text) {
+		return
+	}
 	agent, text := h.route(in.Channel, text, known)
 	if text == "" || strings.EqualFold(text, "help") {
 		h.reply(ctx, in.Channel, root, h.help(), "")
@@ -307,6 +340,40 @@ func (h *Handler) thread(key string) *thread {
 	}
 	cp := *t
 	return &cp
+}
+
+// recover picks a thread up again from the Turn tag on the bot's last answer
+// in it, after a restart or past threadTTL. Threads without a tag are
+// remembered for a while, so chatter in other threads costs one lookup.
+func (h *Handler) recover(ctx context.Context, channel, threadTS, key string) *thread {
+	h.mu.Lock()
+	if h.noTurn == nil {
+		h.noTurn = map[string]time.Time{}
+	}
+	if t, ok := h.noTurn[key]; ok && h.now().Sub(t) < 10*time.Minute {
+		h.mu.Unlock()
+		return nil
+	}
+	h.mu.Unlock()
+	turn, ok, err := h.Slack.ThreadTurn(ctx, channel, threadTS)
+	if err != nil {
+		h.slackWarn("thread history", channel, err)
+	}
+	if err != nil || !ok || turn.ContextID == "" {
+		h.mu.Lock()
+		if len(h.noTurn) > 5000 {
+			h.noTurn = map[string]time.Time{}
+		}
+		h.noTurn[key] = h.now()
+		h.mu.Unlock()
+		return nil
+	}
+	if _, _, err := splitRef(turn.Agent); err != nil {
+		return nil
+	}
+	h.Log.Info("thread picked up from its history", "channel", channel, "thread", threadTS, "agent", turn.Agent, "session_id", turn.ContextID)
+	h.remember(key, turn.Agent, turn.ContextID)
+	return &thread{agent: turn.Agent, contextID: turn.ContextID, seen: h.now()}
 }
 
 func (h *Handler) remember(key, agent, contextID string) {

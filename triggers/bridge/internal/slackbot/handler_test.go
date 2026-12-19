@@ -38,6 +38,8 @@ type fakeSlack struct {
 	titles     []string
 	statuses   []string
 	loading    [][]string
+	turns      map[string]Turn // Turn tags by channel/thread, as Slack metadata
+	lookups    int
 }
 
 func (f *fakeSlack) Reply(_ context.Context, channel, threadTS, text, as string) error {
@@ -45,6 +47,25 @@ func (f *fakeSlack) Reply(_ context.Context, channel, threadTS, text, as string)
 	defer f.mu.Unlock()
 	f.replies = append(f.replies, posted{channel: channel, thread: threadTS, text: text, as: as})
 	return nil
+}
+
+func (f *fakeSlack) ReplyTurn(_ context.Context, channel, threadTS, text, as string, turn Turn) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replies = append(f.replies, posted{channel: channel, thread: threadTS, text: text, as: as})
+	if f.turns == nil {
+		f.turns = map[string]Turn{}
+	}
+	f.turns[channel+"/"+threadTS] = turn
+	return nil
+}
+
+func (f *fakeSlack) ThreadTurn(_ context.Context, channel, threadTS string) (Turn, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lookups++
+	t, ok := f.turns[channel+"/"+threadTS]
+	return t, ok, nil
 }
 
 func (f *fakeSlack) SetTitle(_ context.Context, channel, threadTS, title string) error {
@@ -89,12 +110,18 @@ type fakeKagent struct {
 	// child, when set, is a task on another Agent that the answering agent
 	// started with invoke_agent and that waits for approval.
 	child *a2atypes.Task
+	// paused is the last task that came back input-required, served by
+	// GetTask until a decision or answer continues it.
+	paused *a2atypes.Task
 }
 
 // GetTask serves the handed-off task.
 func (f *fakeKagent) GetTask(_ context.Context, req *a2atypes.GetTaskRequest) (*a2atypes.Task, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.paused != nil && req.ID == f.paused.ID {
+		return f.paused, nil
+	}
 	if f.child == nil || req.ID != f.child.ID {
 		return nil, a2atypes.ErrTaskNotFound
 	}
@@ -106,6 +133,12 @@ func (f *fakeKagent) SendMessage(_ context.Context, req *a2atypes.SendMessageReq
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, req)
 	if req.Message.TaskID != "" { // a decision on a paused task
+		if f.paused != nil && f.paused.ID == req.Message.TaskID {
+			f.paused = nil
+		}
+		if f.child != nil && f.child.ID == req.Message.TaskID {
+			f.child = nil
+		}
 		return &a2atypes.Task{ID: req.Message.TaskID, ContextID: req.Message.ContextID, Status: a2atypes.TaskStatus{State: a2atypes.TaskStateCompleted},
 			Artifacts: []*a2atypes.Artifact{{Parts: a2atypes.ContentParts{a2atypes.NewTextPart("resumed")}}}}, nil
 	}
@@ -113,7 +146,8 @@ func (f *fakeKagent) SendMessage(_ context.Context, req *a2atypes.SendMessageReq
 		status := a2atypes.NewMessage(a2atypes.MessageRoleAgent, a2atypes.NewTextPart("Allow these calls?"))
 		status.Extensions = []string{a2a.HITLExtensionURI}
 		status.Metadata = map[string]any{a2a.HITLExtensionURI: f.approval}
-		return &a2atypes.Task{ID: "t", ContextID: "ctx-1", Status: a2atypes.TaskStatus{State: f.state, Message: status}}, nil
+		f.paused = &a2atypes.Task{ID: "t", ContextID: "ctx-1", Status: a2atypes.TaskStatus{State: f.state, Message: status}}
+		return f.paused, nil
 	}
 	ctxID := req.Message.ContextID
 	if ctxID == "" {
@@ -177,6 +211,9 @@ func setup(t *testing.T) (*Handler, *fakeSlack, *fakeKagent) {
 		},
 		Task: func(ctx context.Context, userID, namespace, agent, taskID string) (*a2a.Result, error) {
 			return (&a2a.Client{GatewayURL: srv.URL, UserID: userID}).Task(ctx, namespace, agent, taskID)
+		},
+		Answer: func(ctx context.Context, userID string, req a2a.Answer) (*a2a.Result, error) {
+			return (&a2a.Client{GatewayURL: srv.URL, UserID: userID}).Answer(ctx, req)
 		},
 	}
 	return h, fs, fk
