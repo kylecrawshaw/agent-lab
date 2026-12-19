@@ -81,17 +81,6 @@ func TestSendRoundTrip(t *testing.T) {
 	}
 }
 
-func TestSendHTTPError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "nope", http.StatusForbidden)
-	}))
-	defer srv.Close()
-	_, err := (&Client{GatewayURL: srv.URL}).Send(context.Background(), Request{Namespace: "a", Agent: "b", Text: "x"})
-	if err == nil {
-		t.Fatal("expected an error")
-	}
-}
-
 // pausedAgent answers the first message with a tool approval pause, the shape
 // kagent 1.0.2 emits (go/api/a2a/hitl.go), and records what it is sent next.
 type pausedAgent struct {
@@ -217,5 +206,16 @@ func TestParseApprovalFallsBack(t *testing.T) {
 func TestRespondNeedsDecisions(t *testing.T) {
 	if _, err := (&Client{}).Respond(context.Background(), Response{Agent: "a", TaskID: "t"}); err == nil {
 		t.Error("want an error without decisions")
+	}
+}
+
+func TestSendHTTPError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "nope", http.StatusForbidden)
+	}))
+	defer srv.Close()
+	_, err := (&Client{GatewayURL: srv.URL}).Send(context.Background(), Request{Namespace: "a", Agent: "b", Text: "x"})
+	if err == nil {
+		t.Fatal("expected an error")
 	}
 }
