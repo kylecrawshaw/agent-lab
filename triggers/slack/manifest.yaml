@@ -1,0 +1,38 @@
+# Slack app manifest for the kagent lab bot. Create the app at
+# https://api.slack.com/apps -> Create New App -> From a manifest, paste this,
+# then see README.md for the two tokens.
+display_information:
+  name: Acme Agents
+  description: Company agents running on kagent and Agent Substrate
+  background_color: "#1d4ed8"
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: acme-agents
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read   # @acme-agents in channels
+      - chat:write          # reply in threads
+      - im:history          # direct messages
+      - im:read
+      - im:write
+      - channels:history    # follow-ups in public-channel threads it is part of
+      - groups:history      # ... and private channels it was invited to
+      - reactions:write     # :eyes: while working, :white_check_mark: when done
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+      - message.im
+      - message.channels
+      - message.groups
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

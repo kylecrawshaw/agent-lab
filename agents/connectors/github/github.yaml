@@ -1,0 +1,69 @@
+# GitHub's hosted MCP server, read-only, for a release-notes writer: it reads
+# merged pull requests and issues and writes customer-facing release notes in
+# the brand voice. Engineering data, written for marketing and customers.
+#
+# Needs GITHUB_TOKEN in .env: a fine-grained personal access token with
+# read-only access to the repositories you want covered. The /readonly path
+# exposes only GitHub's read tools.
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: github
+spec:
+  description: GitHub repositories, issues and pull requests, read-only (hosted by GitHub).
+  url: https://api.githubcopilot.com/mcp/readonly
+  protocol: STREAMABLE_HTTP
+  timeout: 60s
+  headersFrom:
+    - name: Authorization
+      valueFrom:
+        type: Secret
+        name: mcp-github
+        key: authorization
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: release-notes-writer
+  labels:
+    skills.acme.example/library: acme
+spec:
+  description: Turns merged pull requests and closed issues into customer-facing release notes.
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    You write Acme Co.'s customer-facing release notes. Given a repository and a
+    date range or a release tag, read the merged pull requests and closed issues,
+    keep the changes a customer would notice, and group them as New, Improved
+    and Fixed. Describe each change by what the customer can now do, not how it
+    was built. Use the brand-voice skill, and take product names and facts only
+    from the handbook. Leave out internal refactors, dependency bumps and anything
+    that mentions a customer by name.
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: github
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: company-kb
+        tools:
+          - search_handbook
+          - read_handbook_page
+  skills:
+    - name: brand-voice
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: brand-voice
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: release-notes-writer
+spec:
+  template:
+    ref:
+      name: release-notes-writer
+  harnessRef:
+    name: kagent-default

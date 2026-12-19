@@ -1,0 +1,38 @@
+# slack-bot routing. Tilt turns this into a ConfigMap (hashed name) and rolls
+# the bot when it changes.
+gatewayURL: http://kagent-controller.kagent.svc.cluster.local:8083
+
+# "shared": every Slack conversation runs as one kagent user, so you can watch
+# them all in the kagent UI. "perSlackUser": each Slack user gets their own
+# kagent user (slack:<user id>), which is how you would separate data per person.
+userIDMode: shared
+userID: admin@kagent.dev
+
+# Anything that no alias or channel rule claims goes to the concierge, which
+# hands the question to the right department agent.
+defaultAgent: kagent/concierge
+
+# "finance: what's the hotel limit?" goes straight to finance-ops.
+aliases:
+  people: kagent/people-ops
+  hr: kagent/people-ops
+  finance: kagent/finance-ops
+  it: kagent/it-helpdesk
+  marketing: kagent/marketing-writer
+  k8s: kagent/k8s-triage
+  # Connector agents (agents/connectors/), when their key is in .env.
+  revenue: kagent/revenue-analyst
+  projects: kagent/project-coordinator
+  releases: kagent/release-notes-writer
+
+# Route a whole channel to one agent, by channel ID (right-click the channel,
+# "Copy link"; the ID is the last path segment). For example:
+channels: {}
+#  C0123456789: kagent/people-ops     # #ask-people
+#  C0987654321: kagent/finance-ops    # #ask-finance
+
+# Linked when a run pauses for a human approval.
+uiURL: http://localhost:8082
+
+# How long a thread keeps its kagent Session in the bot's memory.
+threadTTL: 24h

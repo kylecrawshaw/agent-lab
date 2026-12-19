@@ -1,0 +1,143 @@
+// slack-bot connects a Slack workspace to kagent Agents over Socket Mode.
+//
+// Environment:
+//
+//	SLACK_BOT_TOKEN  xoxb-... bot token
+//	SLACK_APP_TOKEN  xapp-... app-level token with connections:write
+//
+// See triggers/slack/README.md for creating the Slack app from its manifest.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/slack-go/slack"
+	"github.com/slack-go/slack/slackevents"
+	"github.com/slack-go/slack/socketmode"
+
+	"github.com/kylecrawshaw/inference/triggers/bridge/internal/a2a"
+	"github.com/kylecrawshaw/inference/triggers/bridge/internal/slackbot"
+)
+
+type slackAPI struct{ api *slack.Client }
+
+func (s slackAPI) Reply(ctx context.Context, channel, threadTS, text string) error {
+	_, _, err := s.api.PostMessageContext(ctx, channel,
+		slack.MsgOptionText(text, false), slack.MsgOptionTS(threadTS))
+	return err
+}
+
+func (s slackAPI) React(ctx context.Context, channel, ts, emoji string, add bool) error {
+	ref := slack.NewRefToMessage(channel, ts)
+	if add {
+		return s.api.AddReactionContext(ctx, emoji, ref)
+	}
+	return s.api.RemoveReactionContext(ctx, emoji, ref)
+}
+
+func main() {
+	configPath := flag.String("config", "/etc/slack-bot/slack.yaml", "slack-bot config")
+	health := flag.String("health", ":8080", "health endpoint address")
+	flag.Parse()
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+
+	cfg, err := slackbot.LoadConfig(*configPath)
+	if err != nil {
+		log.Error("load config", "error", err)
+		os.Exit(1)
+	}
+	botToken, appToken := os.Getenv("SLACK_BOT_TOKEN"), os.Getenv("SLACK_APP_TOKEN")
+	if botToken == "" || appToken == "" {
+		log.Error("SLACK_BOT_TOKEN and SLACK_APP_TOKEN must be set")
+		os.Exit(1)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	api := slack.New(botToken, slack.OptionAppLevelToken(appToken))
+	auth, err := api.AuthTestContext(ctx)
+	if err != nil {
+		log.Error("slack auth test", "error", err)
+		os.Exit(1)
+	}
+	client := &a2a.Client{GatewayURL: cfg.GatewayURL, HTTP: &http.Client{Timeout: 15 * time.Minute}}
+	h := &slackbot.Handler{
+		Config:    cfg,
+		Slack:     slackAPI{api: api},
+		BotUserID: auth.UserID,
+		Log:       log,
+		Send: func(ctx context.Context, userID string, req a2a.Request) (*a2a.Result, error) {
+			c := *client
+			c.UserID = userID
+			ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+			defer cancel()
+			return c.Send(ctx, req)
+		},
+	}
+
+	go func() {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+		srv := &http.Server{Addr: *health, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("health server", "error", err)
+		}
+	}()
+
+	sm := socketmode.New(api)
+	go func() {
+		for evt := range sm.Events {
+			switch evt.Type {
+			case socketmode.EventTypeConnected:
+				log.Info("connected to Slack", "bot", auth.User, "team", auth.Team)
+			case socketmode.EventTypeConnectionError, socketmode.EventTypeInvalidAuth:
+				log.Error("slack connection", "type", evt.Type, "data", evt.Data)
+			case socketmode.EventTypeEventsAPI:
+				// Ack first: Slack retries anything not acknowledged within 3 seconds.
+				if evt.Request != nil {
+					_ = sm.Ack(*evt.Request)
+				}
+				outer, ok := evt.Data.(slackevents.EventsAPIEvent)
+				if !ok {
+					continue
+				}
+				if in, ok := toInbound(outer.InnerEvent.Data, auth.UserID); ok {
+					go h.Handle(ctx, in)
+				}
+			}
+		}
+	}()
+	log.Info("slack-bot starting", "gateway", cfg.GatewayURL, "default", cfg.DefaultAgent)
+	if err := sm.RunContext(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		log.Error("socket mode", "error", err)
+		os.Exit(1)
+	}
+}
+
+func toInbound(data any, botUserID string) (slackbot.Inbound, bool) {
+	switch ev := data.(type) {
+	case *slackevents.AppMentionEvent:
+		if ev.BotID != "" {
+			return slackbot.Inbound{}, false
+		}
+		return slackbot.Inbound{Channel: ev.Channel, User: ev.User, Text: ev.Text, TS: ev.TimeStamp,
+			ThreadTS: ev.ThreadTimeStamp, Mention: true}, true
+	case *slackevents.MessageEvent:
+		// Skip edits, deletes, joins and anything a bot (including this one) posted.
+		if ev.BotID != "" || ev.SubType != "" || ev.User == "" || ev.User == botUserID {
+			return slackbot.Inbound{}, false
+		}
+		return slackbot.Inbound{Channel: ev.Channel, ChannelType: ev.ChannelType, User: ev.User, Text: ev.Text,
+			TS: ev.TimeStamp, ThreadTS: ev.ThreadTimeStamp}, true
+	}
+	return slackbot.Inbound{}, false
+}

@@ -6,15 +6,28 @@ on minikube, driven by [Tilt](https://tilt.dev). It is meant as a base to
 experiment on: change an agent, a trigger or the platform values, save, and
 Tilt applies it.
 
+It has two sets of examples:
+
+- **Platform and engineering:** a hello agent, a Kubernetes triage agent that
+  starts from cluster Events, and an incident report from an alert webhook.
+- **A whole company:** agents for People Ops, Finance, IT and Marketing that
+  answer from a company handbook over MCP, share a skills library, reach
+  Stripe, Linear and GitHub through their hosted MCP servers, and talk to
+  people in Slack. See [Company agents](#company-agents-slack-connectors-and-skills).
+
 ```mermaid
 flowchart LR
   subgraph inputs
     ev[Kubernetes Events]
     wh[Webhooks / Alertmanager]
     cli[make invoke / kagent CLI / UI]
+    sl[Slack]
   end
   subgraph minikube ["minikube (Kubernetes 1.37)"]
     br[trigger-bridge<br/>kagent-triggers]
+    sb[slack-bot<br/>Socket Mode]
+    kb[company-kb<br/>handbook MCP]
+    reg[(registry<br/>skills images)]
     subgraph kagent ["kagent 1.0.2 (namespace kagent)"]
       ctl[kagent-controller<br/>A2A gateway :8083]
       ui[kagent-ui :8080]
@@ -29,11 +42,16 @@ flowchart LR
   end
   ev --> br
   wh --> br
+  sl <--> sb
   br -- A2A SendMessage --> ctl
+  sb -- A2A --> ctl
   cli -- A2A --> ctl
   ui --> ctl
   ctl --> api --> wk
   wk -- MCP --> tools
+  wk -- MCP --> kb
+  wk -- MCP --> saas[(Stripe / Linear / GitHub<br/>hosted MCP)]
+  reg -- skills by digest --> wk
   wk -- model API --> llm[(OpenAI / Anthropic / ...)]
   ctl -. OTLP .-> jg
   wk -. OTLP .-> jg
@@ -56,7 +74,7 @@ on the next message. kagent 1.0 installs and drives Substrate itself.
 | [Tilt](https://docs.tilt.dev/install.html) | 0.33+ | written against 0.38 |
 | kagent CLI | **1.0.2** | `curl -sL https://kagent.dev/install \| bash -s -- --version v1.0.2` |
 | jq, curl | | used by the scripts |
-| Go | 1.27 | only to run the trigger-bridge tests; the image builds in Docker |
+| Go | 1.27 | packs the skills library (Tilt runs it) and runs the tests; the images build in Docker |
 
 `make preflight` checks them. Why Kubernetes 1.37: Substrate issues workload
 identities with the `PodCertificateRequest` and `ClusterTrustBundle` APIs, which
@@ -108,8 +126,14 @@ overridable in `.env`) and runs `tilt up`. Open the Tilt UI at
 | `jaeger` | OTLP endpoint and trace UI | <http://localhost:16686> |
 | `agents`, `agents-ready` | applies `agents/` and waits until every Agent is Ready | |
 | `trigger-bridge` | Events and webhooks in, agent runs out | <http://localhost:8090/webhooks> |
+| `registry`, `skills` | the minikube registry addon, and the skills library packed and pushed to it | <http://localhost:5000/v2/> |
+| `company-kb` | the handbook MCP server | <http://localhost:8091/mcp> |
+| `company-agents` | People Ops, Finance, IT, Marketing and the concierge | |
+| `secrets` | Slack and connector keys from `.env` as Secrets | |
+| `connector-stripe`, `-linear`, `-github` | appear only when their key is in `.env` | |
+| `slack-bot` | appears only when both Slack tokens are in `.env` | |
 | `flaky-api` | crash-looping demo app (starts only when you trigger it) | |
-| `try-hello`, `try-webhook`, `try-alert` | one-click examples | |
+| `try-hello`, `try-webhook`, `try-alert`, `try-company` | one-click examples | |
 
 The first `kagent` step pulls the Substrate, kagent, PostgreSQL and object
 store images and installs six Helm releases, so give it several minutes. Saving any file under `platform/kagent/`
@@ -157,6 +181,48 @@ Events and serves webhooks, both configured in
 calls the A2A endpoint with a `messageId` derived from the input so a retry
 never starts a second run.
 
+## Company agents, Slack, connectors and skills
+
+The same platform, used for a company's internal agents rather than for
+operations. Everything here belongs to Acme Co., a made-up company whose
+handbook lives in [`company/`](company/README.md).
+
+```bash
+make ask PROMPT="I just joined. How many PTO days do I get, and what is the hotel cap in New York?"
+make invoke AGENT=finance-ops PROMPT="Is a 420 dollar team dinner for 7 people within policy?"
+make invoke AGENT=marketing-writer PROMPT="Write a two-line customer email about tomorrow's 30-minute maintenance window."
+```
+
+| Agent | For | Tools | Skills |
+|---|---|---|---|
+| [`concierge`](agents/company/concierge.yaml) | anyone; the default in Slack | the four agents below as sub-agents | meeting-notes, weekly-update |
+| [`people-ops`](agents/company/people-ops.yaml) | PTO, leave, benefits, onboarding | company handbook | policy-answer, meeting-notes |
+| [`finance-ops`](agents/company/finance-ops.yaml) | expense and travel questions, expense checks | company handbook | policy-answer, expense-review |
+| [`it-helpdesk`](agents/company/it-helpdesk.yaml) | access, devices, security how-tos | company handbook | policy-answer |
+| [`marketing-writer`](agents/company/marketing-writer.yaml) | copy in the brand voice | handbook search and read | brand-voice, customer-email, weekly-update |
+| [`revenue-analyst`](agents/connectors/stripe/stripe.yaml) | Finance, from live Stripe data | Stripe MCP (writes need approval) | weekly-update |
+| [`project-coordinator`](agents/connectors/linear/linear.yaml) | status updates from Linear | Linear MCP, read-only | weekly-update, meeting-notes |
+| [`release-notes-writer`](agents/connectors/github/github.yaml) | release notes from merged PRs | GitHub MCP, read-only | brand-voice |
+
+What each piece shows:
+
+- **Slack as the front door.** [`triggers/slack/`](triggers/slack/README.md):
+  a Socket Mode bot (no public URL) that routes `@acme-agents` mentions, DMs
+  and `finance:`-style prefixes to agents, keeps one kagent Session per Slack
+  thread, and links the kagent UI when a run waits for approval.
+- **An internal system over MCP.** `company-kb` is a small MCP server in the
+  cluster in front of the handbook, the pattern for a wiki, an HR system or a
+  ticket queue.
+- **Hosted MCP connectors.** [`agents/connectors/`](agents/connectors/README.md):
+  Stripe, Linear and GitHub through the vendors' own MCP servers, each
+  switched on by putting its key in `.env`.
+- **A shared skills library.** [`skills/`](skills/README.md): six `SKILL.md`
+  skills packed into an OCI image, pinned by digest, and shared by agents in
+  different departments. Edit a skill, save, and the agents pick it up.
+- **Delegation.** The concierge doesn't know any policy itself; it hands the
+  question to the right department agent, and each of those runs in its own
+  Substrate sandbox.
+
 ## Look inside a run
 
 | Where | What you see |
@@ -168,6 +234,8 @@ never starts a second run.
 | `kubectl -n kagent get workerpools` and `kubectl -n ate-system get pods` | Substrate's worker pool and control plane |
 | `hack/ate.sh get actors -a kagent` | Substrate's view: one actor per Session, its state (running or suspended) and snapshot. Needs the [`kubectl-ate`](https://github.com/kagent-dev/substrate) plugin v1.0.0. |
 | `kubectl -n kagent-triggers logs deploy/trigger-bridge` | which rule matched, which agent it called, the Session's contextId |
+| `kubectl -n kagent-triggers logs deploy/slack-bot` | each Slack message, the agent it went to and the Session's contextId |
+| `kubectl -n kagent get remotemcpservers -o wide` | each MCP server's status and the tools kagent discovered (`.status.discoveredTools`) |
 
 Tracing is configured in [`platform/kagent/values.yaml`](platform/kagent/values.yaml)
 under `config.telemetry` (controller) and `config.runtimeDefaults.telemetry`
@@ -179,7 +247,7 @@ policy refuses short ones from inside a sandbox.
 ## Tear down
 
 ```bash
-make down        # tilt down: removes agents, bridge, Jaeger, demo (kagent stays)
+make down        # tilt down: removes agents, bridge, Slack bot, company-kb, Jaeger, demo (kagent stays)
 make uninstall   # kagent uninstall --delete-worker-pools
 make stop        # stop minikube, keep its state
 make nuke        # delete the minikube profile
@@ -195,6 +263,11 @@ make nuke        # delete the minikube profile
   bridge does the same job in the meantime.
 - **A Substrate trace UI.** Substrate has none of its own; its traces go to
   whatever OTLP backend you configure, which here is Jaeger.
+- **Slack and the hosted MCP servers need the internet and your accounts.**
+  The bot connects out to Slack, so no tunnel is needed, but it needs a Slack
+  app you create (five minutes, see [triggers/slack/README.md](triggers/slack/README.md)).
+  The connectors need real Stripe, Linear or GitHub keys; nothing here mocks
+  them.
 - **Durable state.** PostgreSQL is the CLI's bundled development instance
   (no pgvector, no backups) and Jaeger keeps traces in memory. `make nuke`
   loses everything.
@@ -233,7 +306,14 @@ hack/                        cluster-up/down, kagent install/uninstall, invoke, 
 platform/kagent/             kagent CLI config (pinned versions) and chart values
 platform/observability/      Jaeger all-in-one
 agents/                      example AgentTemplates and Agents (kustomize)
-triggers/bridge/             Go service: Kubernetes Events and webhooks -> A2A
+agents/company/              People Ops, Finance, IT, Marketing, concierge
+agents/connectors/           Stripe, Linear, GitHub hosted MCP servers and their agents
+agents/skills-library/       pins the skills image digest into AgentTemplates
+skills/acme/                 the skills library (one folder per SKILL.md)
+company/                     fictional handbook and the company-kb MCP server
+tools/skillpack/             packs a skills library into a reproducible OCI image
+triggers/bridge/             Go service: Kubernetes Events and webhooks -> A2A (and the slack-bot binary)
+triggers/slack/              Slack app manifest and slack-bot config
 demo/                        crash-looping app and a sample Alertmanager payload
 ```
 
@@ -250,5 +330,12 @@ demo/                        crash-looping app and a sample Alertmanager payload
   an `EgressPolicy`.
 - **Runs hang with no answer.** Set `timeout` (and optionally `maxTokens`) on the
   ModelConfig; kagent does not bound a turn by default.
+- **`skills` fails to push on macOS.** AirPlay Receiver listens on port 5000.
+  Set `REGISTRY_PORT=5001` in `.env`; agents keep referencing `localhost:5000`,
+  which atelet rewrites to the in-cluster registry either way.
+- **An agent's skills don't load.** `kubectl -n kagent describe agent <name>`
+  and the logs of the atelet pods in `ate-system` show pull errors; check the `registry` resource is up and `make skills` was run.
+- **Slack shows :x:.** `kubectl -n kagent-triggers logs deploy/slack-bot`: an
+  unknown agent (a connector alias whose key is not set) or the gateway's error.
 - **Port-forwards drop.** Tilt restarts them; `hack/port-forward.sh` retries in
   a loop if a pod restarts underneath.

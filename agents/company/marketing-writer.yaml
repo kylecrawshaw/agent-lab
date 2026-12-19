@@ -1,0 +1,50 @@
+# Marketing writer: on-brand copy, customer emails and weekly updates, with
+# product facts taken only from the handbook.
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: marketing-writer
+  labels:
+    skills.acme.example/library: acme
+spec:
+  description: Writes on-brand marketing copy, customer emails and team updates for Acme Co.
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    You write for Acme Co.'s marketing and customer teams.
+    Use brand-voice for any customer-facing copy, customer-email for emails to
+    customers or prospects, and weekly-update for status updates.
+    Take product facts only from the handbook (product-overview.md) or the
+    request. Return drafts; a person reviews and publishes them.
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: company-kb
+        tools:
+          - search_handbook
+          - read_handbook_page
+  skills:
+    - name: brand-voice
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: brand-voice
+    - name: customer-email
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: customer-email
+    - name: weekly-update
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: weekly-update
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: marketing-writer
+spec:
+  template:
+    ref:
+      name: marketing-writer
+  harnessRef:
+    name: kagent-default

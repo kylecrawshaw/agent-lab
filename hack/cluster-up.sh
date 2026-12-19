@@ -6,7 +6,7 @@
 # certificates.k8s.io/v1 from 1.37 on.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
-need minikube kubectl
+need minikube kubectl jq
 
 if [[ "$(uname -s)" == "Linux" ]]; then
   # Substrate's own kind setup raises these; small defaults break kubelet and
@@ -46,6 +46,15 @@ fi
 log "enabling proxy ARP/NDP on the minikube node"
 minikube -p "${MINIKUBE_PROFILE}" ssh -- sudo sysctl -q -w net.ipv4.conf.all.proxy_arp=1
 minikube -p "${MINIKUBE_PROFILE}" ssh -- sudo sysctl -q -e -w net.ipv6.conf.all.proxy_ndp=1 || true
+
+# An in-cluster registry for skill libraries (skills/, tools/skillpack). Agent
+# Substrate pulls skill images itself; platform/kagent/atelet-values.yaml points
+# its localhost:5000 references at this registry.
+registry_status="$(minikube -p "${MINIKUBE_PROFILE}" addons list -o json 2>/dev/null | jq -r '.registry.Status // empty' || true)"
+if [[ "${registry_status}" != "enabled" ]]; then
+  log "enabling the minikube registry addon (skill images)"
+  minikube -p "${MINIKUBE_PROFILE}" addons enable registry
+fi
 
 log "checking the certificate APIs Agent Substrate needs"
 apis="$(kc api-resources --api-group=certificates.k8s.io -o name)"

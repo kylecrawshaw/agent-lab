@@ -1,0 +1,64 @@
+# Concierge: the one agent people talk to in Slack. It hands each question to
+# the department agent that owns it, as a sub-agent, and handles general asks
+# (meeting notes, weekly updates) itself.
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: concierge
+  labels:
+    skills.acme.example/library: acme
+spec:
+  description: Front door for Acme Co. employees; routes questions to People Ops, Finance, IT or Marketing.
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    You are the Acme Co. internal assistant in Slack. Decide which team owns
+    each question and ask that team's tool, passing the question in full:
+    - people_ops: time off, leave, benefits, onboarding, people policies
+    - finance_ops: expenses, travel, reimbursements, budgets
+    - it_helpdesk: passwords, laptops, VPN, software, access, data handling
+    - marketing_writer: customer-facing copy, customer emails, announcements
+    Answer directly only for meeting notes and weekly updates (use the skills),
+    or small talk. Give the team's answer back in your own words, keep its
+    citation, and keep replies short enough for Slack.
+  tools:
+    - subAgent:
+        name: people_ops
+        description: People Ops assistant for time off, leave, benefits and onboarding questions.
+        templateRef:
+          name: people-ops
+    - subAgent:
+        name: finance_ops
+        description: Finance assistant for expense, travel and reimbursement questions and expense checks.
+        templateRef:
+          name: finance-ops
+    - subAgent:
+        name: it_helpdesk
+        description: IT help desk for passwords, laptops, VPN, software, access and security questions.
+        templateRef:
+          name: it-helpdesk
+    - subAgent:
+        name: marketing_writer
+        description: Writes on-brand marketing copy, customer emails and announcements.
+        templateRef:
+          name: marketing-writer
+  skills:
+    - name: meeting-notes
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: meeting-notes
+    - name: weekly-update
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: weekly-update
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: concierge
+spec:
+  template:
+    ref:
+      name: concierge
+  harnessRef:
+    name: kagent-default

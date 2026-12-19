@@ -1,0 +1,115 @@
+// Package slackbot lets people talk to kagent Agents from Slack.
+//
+// It runs over Socket Mode, so it needs no public URL: the bot opens an
+// outbound WebSocket to Slack, which is what makes it usable from a laptop
+// running minikube. Each Slack thread maps to one kagent Session, so a
+// follow-up in the thread continues the same conversation.
+package slackbot
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	"sigs.k8s.io/yaml"
+)
+
+// Config is the slack-bot rule file.
+type Config struct {
+	GatewayURL string `json:"gatewayURL"`
+	// UserID is sent as X-User-Id. With "perSlackUser" mode each Slack user
+	// gets their own kagent user ("slack:<id>"); the default shares one user so
+	// every Slack conversation also shows up in the kagent UI.
+	UserID     string `json:"userID"`
+	UserIDMode string `json:"userIDMode"`
+	// DefaultAgent answers anything that no alias or channel rule claims.
+	DefaultAgent string `json:"defaultAgent"`
+	// Aliases route "finance: how do I ..." to an agent ("namespace/name").
+	Aliases map[string]string `json:"aliases"`
+	// Channels route a whole channel (by ID, e.g. C0123ABC) to one agent.
+	Channels map[string]string `json:"channels"`
+	// UIURL is linked when a run waits for an approval in the kagent UI.
+	UIURL string `json:"uiURL"`
+	// ThreadTTL is how long a thread keeps its Session mapping in memory.
+	ThreadTTL string `json:"threadTTL"`
+
+	threadTTL time.Duration
+}
+
+// LoadConfig reads and validates the file at path.
+func LoadConfig(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return ParseConfig(raw)
+}
+
+// ParseConfig validates a rule file.
+func ParseConfig(raw []byte) (*Config, error) {
+	var c Config
+	if err := yaml.UnmarshalStrict(raw, &c); err != nil {
+		return nil, fmt.Errorf("parse slack config: %w", err)
+	}
+	if c.GatewayURL == "" {
+		c.GatewayURL = "http://kagent-controller.kagent.svc.cluster.local:8083"
+	}
+	c.GatewayURL = strings.TrimRight(c.GatewayURL, "/")
+	if c.UserID == "" {
+		c.UserID = "admin@kagent.dev"
+	}
+	switch c.UserIDMode {
+	case "", "shared":
+		c.UserIDMode = "shared"
+	case "perSlackUser":
+	default:
+		return nil, fmt.Errorf("userIDMode must be shared or perSlackUser, got %q", c.UserIDMode)
+	}
+	if c.DefaultAgent == "" {
+		return nil, fmt.Errorf("defaultAgent is required")
+	}
+	refs := map[string]string{"defaultAgent": c.DefaultAgent}
+	lower := map[string]string{}
+	for k, v := range c.Aliases {
+		refs["aliases."+k] = v
+		lower[strings.ToLower(k)] = v
+	}
+	c.Aliases = lower
+	for k, v := range c.Channels {
+		refs["channels."+k] = v
+	}
+	for field, ref := range refs {
+		if _, _, err := splitRef(ref); err != nil {
+			return nil, fmt.Errorf("%s: %w", field, err)
+		}
+	}
+	c.threadTTL = 24 * time.Hour
+	if c.ThreadTTL != "" {
+		d, err := time.ParseDuration(c.ThreadTTL)
+		if err != nil {
+			return nil, fmt.Errorf("threadTTL: %w", err)
+		}
+		c.threadTTL = d
+	}
+	return &c, nil
+}
+
+func splitRef(ref string) (string, string, error) {
+	ns, name, ok := strings.Cut(ref, "/")
+	if !ok || ns == "" || name == "" || strings.Contains(name, "/") {
+		return "", "", fmt.Errorf("agent %q must be namespace/name", ref)
+	}
+	return ns, name, nil
+}
+
+// aliasNames returns the configured aliases, sorted, for the help text.
+func (c *Config) aliasNames() []string {
+	out := make([]string, 0, len(c.Aliases))
+	for k := range c.Aliases {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

@@ -1,0 +1,40 @@
+# IT help desk: password, laptop, VPN, software and access questions from the
+# handbook. It also knows the security policy, so it can say which data may go
+# into which tool.
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: it-helpdesk
+  labels:
+    skills.acme.example/library: acme
+spec:
+  description: Helps with passwords, laptops, VPN, software requests, access and data-handling questions.
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    You are the IT help desk for Acme Co. Solve the problem from the handbook's
+    IT and security pages when you can, step by step, using the policy-answer
+    skill. When it needs a person, say which queue or contact to use.
+    Never ask for passwords, one-time codes or recovery codes, and tell people
+    to report anything that looks like phishing or a lost device right away.
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: company-kb
+  skills:
+    - name: policy-answer
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: policy-answer
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: it-helpdesk
+spec:
+  template:
+    ref:
+      name: it-helpdesk
+  harnessRef:
+    name: kagent-default
