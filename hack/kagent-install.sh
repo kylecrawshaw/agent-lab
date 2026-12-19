@@ -27,10 +27,56 @@ if [[ -n "${key_var}" && -z "${!key_var:-}" ]]; then
   die "MODEL_PROVIDER=${MODEL_PROVIDER} needs ${key_var}. Put it in .env (copy .env.example); .env is gitignored."
 fi
 
+config="${ROOT}/platform/kagent/kagent-config.yaml"
+cli_provider="${MODEL_PROVIDER}"
+cli_env=()
+if [[ "${MODEL_PROVIDER}" == "OpenRouter" ]]; then
+  # kagent has no OpenRouter provider. OpenRouter speaks the OpenAI API, so
+  # install with the OpenAI provider and add values that point the default
+  # ModelConfig at OpenRouter and keep its key in its own Secret. The CLI reads
+  # the key from OPENAI_API_KEY, set here for that one command only.
+  model="${OPENROUTER_MODEL:-anthropic/claude-haiku-5.5}"
+  [[ "${model}" =~ ^[A-Za-z0-9._:/~-]+$ ]] ||
+    die "OPENROUTER_MODEL '${model}' is not a model slug (see https://openrouter.ai/models)"
+  gen="$(mktemp -d)"
+  trap 'rm -rf "${gen}"' EXIT
+  cat >"${gen}/openrouter-values.yaml" <<VALUES
+providers:
+  openAI:
+    model: "${model}"
+    apiKeySecretRef: kagent-openrouter
+    apiKeySecretKey: OPENROUTER_API_KEY
+    config:
+      baseUrl: https://openrouter.ai/api/v1
+      apiFormat: responses
+VALUES
+  # valuesFiles are relative to the config file, so the copy uses full paths.
+  # The OpenRouter values go after values.yaml so that they win.
+  sed -e "s|valuesFiles: \[values.yaml\]|valuesFiles: ['${ROOT}/platform/kagent/values.yaml', '${gen}/openrouter-values.yaml']|" \
+    -e "s|valuesFiles: \[atelet-values.yaml\]|valuesFiles: ['${ROOT}/platform/kagent/atelet-values.yaml']|" \
+    "${config}" >"${gen}/kagent-config.yaml"
+  grep -q openrouter-values.yaml "${gen}/kagent-config.yaml" ||
+    die "could not add the OpenRouter values to ${config}; has its valuesFiles line changed?"
+  config="${gen}/kagent-config.yaml"
+  cli_provider=OpenAI
+  cli_env=("OPENAI_API_KEY=${OPENROUTER_API_KEY}")
+  # In this mode the chart owns the kagent-openrouter Secret. Helm refuses to
+  # adopt one that this script made while another provider was the default.
+  if [[ "${KAGENT_INSTALL_ARGS:-}" != *--dry-run* ]] &&
+    [[ -n "$(kc -n "${KAGENT_NAMESPACE}" get secret kagent-openrouter --ignore-not-found -o name -l 'app.kubernetes.io/managed-by!=Helm' 2>/dev/null)" ]]; then
+    kc -n "${KAGENT_NAMESPACE}" delete secret kagent-openrouter >/dev/null
+  fi
+fi
+
 log "installing kagent ${KAGENT_VERSION} + Agent Substrate (provider ${MODEL_PROVIDER}) into context ${KUBE_CONTEXT}"
-kagent --config "${ROOT}/platform/kagent/kagent-config.yaml" \
+# KAGENT_INSTALL_ARGS: extra flags for `kagent install`, such as --dry-run.
+# shellcheck disable=SC2086
+env ${cli_env[@]+"${cli_env[@]}"} kagent --config "${config}" \
   --namespace "${KAGENT_NAMESPACE}" \
-  install --provider "${MODEL_PROVIDER}"
+  install --provider "${cli_provider}" ${KAGENT_INSTALL_ARGS:-}
+if [[ "${KAGENT_INSTALL_ARGS:-}" == *--dry-run* ]]; then
+  exit 0
+fi
 
 # Keys for providers other than the default go into the Secrets the kagent
 # chart would use for them, so a ModelConfig like agents/models/anthropic.yaml
@@ -46,6 +92,8 @@ store_key() {
 }
 store_key kagent-openai OPENAI_API_KEY OpenAI
 store_key kagent-anthropic ANTHROPIC_API_KEY Anthropic
+# OpenRouter is never the default provider, so its key is always stored when set.
+store_key kagent-openrouter OPENROUTER_API_KEY OpenRouter
 
 log "waiting for kagent deployments"
 kc -n "${KAGENT_NAMESPACE}" wait --for=condition=Available deployment --all --timeout=10m

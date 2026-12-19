@@ -57,6 +57,10 @@ invoke: ## Send PROMPT to AGENT over A2A, e.g. make invoke AGENT=k8s-triage PROM
 ask: ## Ask the company concierge, e.g. make ask PROMPT="How much parental leave do I get?"
 	hack/invoke.sh concierge "$(PROMPT)"
 
+.PHONY: openrouter
+openrouter: ## Send PROMPT straight to OpenRouter (no cluster), e.g. make openrouter OPENROUTER_MODEL=anthropic/claude-opus-5.5
+	hack/openrouter.sh "$(PROMPT)"
+
 .PHONY: skills
 skills: ## Re-pin the skills library digest after editing skills/ (no push; Tilt pushes)
 	hack/skills-publish.sh --no-push

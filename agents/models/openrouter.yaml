@@ -1,0 +1,26 @@
+# Optional model through OpenRouter. Not applied by default.
+#
+# OpenRouter speaks the OpenAI API, so this is the OpenAI provider pointed at
+# its base URL. Pick any model by slug from https://openrouter.ai/models.
+#
+# hack/kagent-install.sh creates the kagent-openrouter Secret from
+# OPENROUTER_API_KEY in .env. Apply this file, then point an AgentTemplate's
+# spec.modelConfig.name at `openrouter`:
+#
+#   kubectl apply -n kagent -f agents/models/openrouter.yaml
+#
+# Check the key and a slug without the cluster: make openrouter
+apiVersion: api.kagent.dev/v1alpha3
+kind: ModelConfig
+metadata:
+  name: openrouter
+  namespace: kagent
+spec:
+  provider: OpenAI
+  model: anthropic/claude-haiku-5.5
+  apiKeySecret: kagent-openrouter
+  apiKeySecretKey: OPENROUTER_API_KEY
+  openAI:
+    baseUrl: https://openrouter.ai/api/v1
+    # The API the OpenRouter quickstart documents (POST /responses).
+    apiFormat: responses

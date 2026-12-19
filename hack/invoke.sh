@@ -27,6 +27,7 @@ body="$(jq -n --arg id "${id}" --arg text "${prompt}" '{
 log "POST ${url}"
 resp="$(curl -sS --fail-with-body --max-time "${INVOKE_TIMEOUT:-600}" \
   -H 'Content-Type: application/json' \
+  -H 'A2A-Version: 1.0' \
   -H "X-User-Id: ${KAGENT_USER_ID:-admin@kagent.dev}" \
   -d "${body}" "${url}")" || die "request failed: ${resp:-no response} (is the API port-forward up? 'tilt up' runs it)"
 

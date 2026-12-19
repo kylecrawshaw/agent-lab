@@ -33,9 +33,9 @@ func (f *fakeAgent) SendMessage(_ context.Context, req *a2a.SendMessageRequest) 
 
 func TestSendRoundTrip(t *testing.T) {
 	agent := &fakeAgent{}
-	var path, user string
+	var path, user, version string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path, user = r.URL.Path, r.Header.Get("X-User-Id")
+		path, user, version = r.URL.Path, r.Header.Get("X-User-Id"), r.Header.Get("A2A-Version")
 		a2asrv.NewJSONRPCHandler(agent).ServeHTTP(w, r)
 	}))
 	defer srv.Close()
@@ -53,6 +53,9 @@ func TestSendRoundTrip(t *testing.T) {
 	}
 	if user != "admin@kagent.dev" {
 		t.Errorf("X-User-Id = %q", user)
+	}
+	if version != "1.0" {
+		t.Errorf("A2A-Version = %q, kagent 1.0 refuses anything else", version)
 	}
 	got := agent.got
 	if got == nil || got.Message == nil {

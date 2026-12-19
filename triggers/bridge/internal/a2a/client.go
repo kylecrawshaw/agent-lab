@@ -20,6 +20,10 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 )
 
+// protocolVersion is sent as the A2A-Version header. A request without it is
+// treated as A2A 0.3, which kagent 1.0 refuses with JSON-RPC error -32009.
+const protocolVersion = "1.0"
+
 // Client talks to the kagent A2A gateway.
 type Client struct {
 	GatewayURL string
@@ -98,6 +102,7 @@ func (c *Client) Send(ctx context.Context, r Request) (*Result, error) {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("A2A-Version", protocolVersion)
 	if c.UserID != "" {
 		req.Header.Set("X-User-Id", c.UserID)
 	}
