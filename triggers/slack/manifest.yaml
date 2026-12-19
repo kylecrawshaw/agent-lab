@@ -10,6 +10,17 @@ features:
     home_tab_enabled: false
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
+  # Makes direct messages a list of threads, each with a title. slack-bot
+  # sets the title to the agent that is answering.
+  agent_view:
+    agent_description: Ask Acme's agents about people, finance, IT, marketing or the cluster.
+    suggested_prompts:
+      - title: Time off
+        message: How many PTO days carry over to next year?
+      - title: Expenses
+        message: "finance: can I expense a $70 dinner?"
+      - title: Cluster
+        message: "k8s: check the demo namespace"
   bot_user:
     display_name: acme-agents
     always_online: true
@@ -18,6 +29,8 @@ oauth_config:
     bot:
       - app_mentions:read   # @acme-agents in channels
       - chat:write          # reply in threads
+      - chat:write.customize  # show the answering agent's name on each reply
+      - assistant:write     # title a direct-message thread with its agent
       - im:history          # direct messages
       - im:read
       - im:write
@@ -27,6 +40,7 @@ oauth_config:
 settings:
   event_subscriptions:
     bot_events:
+      - app_home_opened     # recommended with agent_view; the bot ignores it
       - app_mention
       - message.im
       - message.channels

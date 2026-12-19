@@ -108,6 +108,16 @@ rolls the bot.
   thread map is per pod. Keep `replicas: 1`, or move the map to a store.
 - **Formatting.** Agents answer in Markdown; the bot converts headings, bold
   and links to Slack's mrkdwn and signs each reply with the agent's name.
+- **Who is answering.** Each answer is posted under the agent's name
+  (`finance-ops`) instead of the bot's. In a direct message, the thread is
+  also titled `finance-ops: <start of the question>`, and retitled when an
+  alias hands the thread to another agent. The name is the agent the bot
+  called: when the concierge asks People Ops, the reply still says
+  `concierge`, because the bot only sees the concierge's answer.
+- **Scopes for that.** The sender name needs `chat:write.customize` and the
+  title needs `assistant:write` plus the manifest's `agent_view`. An app made
+  from an older manifest keeps working without them, with the bot's own name
+  and no titles; run `make slack-app` again to add them.
 
 ## Not tested here
 

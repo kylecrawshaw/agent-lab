@@ -29,10 +29,19 @@ import (
 
 type slackAPI struct{ api *slack.Client }
 
-func (s slackAPI) Reply(ctx context.Context, channel, threadTS, text string) error {
-	_, _, err := s.api.PostMessageContext(ctx, channel,
-		slack.MsgOptionText(text, false), slack.MsgOptionTS(threadTS))
+func (s slackAPI) Reply(ctx context.Context, channel, threadTS, text, as string) error {
+	opts := []slack.MsgOption{slack.MsgOptionText(text, false), slack.MsgOptionTS(threadTS)}
+	if as != "" {
+		opts = append(opts, slack.MsgOptionUsername(as))
+	}
+	_, _, err := s.api.PostMessageContext(ctx, channel, opts...)
 	return err
+}
+
+func (s slackAPI) SetTitle(ctx context.Context, channel, threadTS, title string) error {
+	return s.api.SetAssistantThreadsTitleContext(ctx, slack.AssistantThreadsSetTitleParameters{
+		ChannelID: channel, ThreadTS: threadTS, Title: title,
+	})
 }
 
 func (s slackAPI) React(ctx context.Context, channel, ts, emoji string, add bool) error {
