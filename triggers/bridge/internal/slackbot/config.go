@@ -30,8 +30,14 @@ type Config struct {
 	Aliases map[string]string `json:"aliases"`
 	// Channels route a whole channel (by ID, e.g. C0123ABC) to one agent.
 	Channels map[string]string `json:"channels"`
-	// UIURL is linked when a run waits for an approval in the kagent UI.
+	// UIURL is linked when a run waits for an approval it cannot show in Slack.
 	UIURL string `json:"uiURL"`
+	// Approvers are Slack user IDs, besides the person who asked, who may
+	// approve or reject a tool call from the buttons.
+	Approvers []string `json:"approvers"`
+	// RequesterCanApprove lets the person who started a run decide its tool
+	// calls (default true). Set it to false to require one of Approvers.
+	RequesterCanApprove *bool `json:"requesterCanApprove"`
 	// ThreadTTL is how long a thread keeps its Session mapping in memory.
 	ThreadTTL string `json:"threadTTL"`
 
@@ -84,6 +90,14 @@ func ParseConfig(raw []byte) (*Config, error) {
 		if _, _, err := splitRef(ref); err != nil {
 			return nil, fmt.Errorf("%s: %w", field, err)
 		}
+	}
+	for _, u := range c.Approvers {
+		if strings.TrimSpace(u) == "" {
+			return nil, fmt.Errorf("approvers must be Slack user IDs, not empty strings")
+		}
+	}
+	if c.RequesterCanApprove != nil && !*c.RequesterCanApprove && len(c.Approvers) == 0 {
+		return nil, fmt.Errorf("requesterCanApprove: false needs at least one approver")
 	}
 	c.threadTTL = 24 * time.Hour
 	if c.ThreadTTL != "" {

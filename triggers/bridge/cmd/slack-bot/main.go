@@ -38,6 +38,20 @@ func (s slackAPI) Reply(ctx context.Context, channel, threadTS, text, as string)
 	return err
 }
 
+func (s slackAPI) ReplyBlocks(ctx context.Context, channel, threadTS, text, as string, blocks []slack.Block) error {
+	opts := []slack.MsgOption{slack.MsgOptionText(text, false), slack.MsgOptionBlocks(blocks...), slack.MsgOptionTS(threadTS)}
+	if as != "" {
+		opts = append(opts, slack.MsgOptionUsername(as))
+	}
+	_, _, err := s.api.PostMessageContext(ctx, channel, opts...)
+	return err
+}
+
+func (s slackAPI) UpdateMessage(ctx context.Context, channel, ts, text string, blocks []slack.Block) error {
+	_, _, _, err := s.api.UpdateMessageContext(ctx, channel, ts, slack.MsgOptionText(text, false), slack.MsgOptionBlocks(blocks...))
+	return err
+}
+
 func (s slackAPI) SetTitle(ctx context.Context, channel, threadTS, title string) error {
 	return s.api.SetAssistantThreadsTitleContext(ctx, slack.AssistantThreadsSetTitleParameters{
 		ChannelID: channel, ThreadTS: threadTS, Title: title,
@@ -97,6 +111,20 @@ func main() {
 			defer cancel()
 			return c.Send(ctx, req)
 		},
+		Respond: func(ctx context.Context, userID string, req a2a.Response) (*a2a.Result, error) {
+			c := *client
+			c.UserID = userID
+			ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+			defer cancel()
+			return c.Respond(ctx, req)
+		},
+		Task: func(ctx context.Context, userID, namespace, agent, taskID string) (*a2a.Result, error) {
+			c := *client
+			c.UserID = userID
+			ctx, cancel := context.WithTimeout(ctx, time.Minute)
+			defer cancel()
+			return c.Task(ctx, namespace, agent, taskID)
+		},
 	}
 
 	go func() {
@@ -116,6 +144,15 @@ func main() {
 				log.Info("connected to Slack", "bot", auth.User, "team", auth.Team)
 			case socketmode.EventTypeConnectionError, socketmode.EventTypeInvalidAuth:
 				log.Error("slack connection", "type", evt.Type, "data", evt.Data)
+			case socketmode.EventTypeInteractive:
+				if evt.Request != nil {
+					_ = sm.Ack(*evt.Request)
+				}
+				if cb, ok := evt.Data.(slack.InteractionCallback); ok {
+					if a, ok := toAction(cb); ok {
+						go h.HandleAction(ctx, a)
+					}
+				}
 			case socketmode.EventTypeEventsAPI:
 				// Ack first: Slack retries anything not acknowledged within 3 seconds.
 				if evt.Request != nil {
@@ -155,4 +192,29 @@ func toInbound(data any, botUserID string) (slackbot.Inbound, bool) {
 			TS: ev.TimeStamp, ThreadTS: ev.ThreadTimeStamp}, true
 	}
 	return slackbot.Inbound{}, false
+}
+
+// toAction picks the approval button out of a block_actions payload.
+func toAction(cb slack.InteractionCallback) (slackbot.Action, bool) {
+	if cb.Type != slack.InteractionTypeBlockActions {
+		return slackbot.Action{}, false
+	}
+	for _, a := range cb.ActionCallback.BlockActions {
+		if a.ActionID != slackbot.ActionApprove && a.ActionID != slackbot.ActionReject {
+			continue
+		}
+		ts, thread := cb.Container.MessageTs, cb.Container.ThreadTs
+		if ts == "" {
+			ts, thread = cb.Message.Timestamp, cb.Message.ThreadTimestamp
+		}
+		channel := cb.Channel.ID
+		if channel == "" {
+			channel = cb.Container.ChannelID
+		}
+		if ts == "" || channel == "" {
+			return slackbot.Action{}, false
+		}
+		return slackbot.Action{Channel: channel, MessageTS: ts, ThreadTS: thread, User: cb.User.ID, ActionID: a.ActionID, Value: a.Value}, true
+	}
+	return slackbot.Action{}, false
 }

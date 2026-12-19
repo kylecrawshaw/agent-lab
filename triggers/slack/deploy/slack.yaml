@@ -33,8 +33,17 @@ channels: {}
 #  C0123456789: kagent/people-ops     # #ask-people
 #  C0987654321: kagent/finance-ops    # #ask-finance
 
-# Linked when a run pauses for a human approval.
+# Linked when a run pauses for something the bot cannot show as buttons.
 uiURL: http://localhost:8082
+
+# A run that pauses for a tool approval (an MCP binding with requireApproval)
+# is posted with Approve and Reject buttons. By default only the person who
+# started the run can click. "approvers" adds Slack user IDs (profile > ... >
+# Copy member ID) who may decide any run; requesterCanApprove: false makes
+# them the only ones.
+approvers: []
+#  - U0123456789
+requesterCanApprove: true
 
 # How long a thread keeps its kagent Session in the bot's memory.
 threadTTL: 24h

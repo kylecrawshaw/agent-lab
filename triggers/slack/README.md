@@ -77,9 +77,41 @@ changes.
 | `@acme-agents help` | the list of aliases |
 
 While an agent works, the bot puts :eyes: on your message, then
-:white_check_mark: (or :x: on an error). If a run stops for a human approval
-(a tool with `requireApproval`, such as Stripe writes), the reply says so and
-links the kagent UI, where you approve or reject it.
+:white_check_mark: (or :x: on an error).
+
+### Tool approvals
+
+When a run pauses for a human approval (any MCP tool binding with
+`requireApproval: true`, such as Stripe writes or `k8s_scale`), the bot posts
+the pending calls, with their arguments, and **Approve** and **Reject**
+buttons. A click answers the same kagent task and the bot posts the result in
+the thread, or the next approval if the run pauses again. Nothing is specific to
+a tool or an MCP server: the bot lists whatever kagent reports.
+
+- One click decides every call in that pause. To approve some and not others,
+  use the kagent UI.
+- By default only the person who asked can click. `approvers` in
+  [`deploy/slack.yaml`](deploy/slack.yaml) adds Slack user IDs who can decide any
+  run, and `requesterCanApprove: false` leaves only them. Anyone else gets a
+  reply saying who can.
+- A rejection tells the agent "Rejected in Slack by <user ID>", so it can say so.
+- **Work handed to another agent.** The concierge starts `coder` as a separate
+  agent with the kagent API's `invoke_agent` tool, so when `coder` pauses the
+  concierge's own run has already finished. The bot reads that hand-off from
+  the run's recorded tool calls (not from the reply text), fetches the paused
+  task from kagent, and posts its buttons as `coder` in place of the
+  concierge's reply. The decision goes to `coder`; the thread stays with the
+  concierge.
+- If the pause is not a tool approval (a question for the user, for example) or
+  can't be read, the reply links the kagent UI instead (`uiURL`).
+- Enabling this turns on **Interactivity** in the app. Run `make slack-app`
+  again for an existing app (or switch it on under *Interactivity & Shortcuts*);
+  Socket Mode needs no request URL.
+- The bot asks kagent for the typed request by sending the
+  `https://kagent.dev/extensions/hitl/v1` extension in `A2A-Extensions`, and
+  answers with a `tool_approval_response` on the same task and context, as
+  described in kagent's `docs/architecture/human-in-the-loop.md` (checked
+  against v1.0.2).
 
 ## Configure routing
 
@@ -96,6 +128,8 @@ rolls the bot.
   you can see them all in the kagent UI. `perSlackUser` gives each Slack user
   their own kagent user (`slack:U0123...`), which is how you would keep one
   person's sessions away from another's.
+- `approvers`, `requesterCanApprove`: who may click Approve or Reject, see
+  [Tool approvals](#tool-approvals).
 
 ## How it behaves
 
@@ -107,6 +141,8 @@ rolls the bot.
   message timestamp, and kagent drops a message it has already seen.
 - **One replica.** Socket Mode spreads events across connections, but the
   thread map is per pod. Keep `replicas: 1`, or move the map to a store.
+  Approval buttons carry their own state, so a pending approval still works
+  after a restart.
 - **Formatting.** Agents answer in Markdown; the bot converts headings, bold
   and links to Slack's mrkdwn and signs each reply with the agent's name.
 - **Who is answering.** Each answer is posted under the agent's name
@@ -129,3 +165,5 @@ rolls the bot.
 The unit tests run the handler against a fake Slack and a real A2A server
 (a2a-go). The Socket Mode connection itself was not run against Slack while
 building this, so the first real run is the test of the manifest and scopes.
+The approval buttons were written without a Go toolchain, so they have not been
+compiled, and have not met a real kagent pause or a real Slack click.

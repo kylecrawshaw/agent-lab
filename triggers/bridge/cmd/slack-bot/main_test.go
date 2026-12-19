@@ -3,7 +3,10 @@ package main
 import (
 	"testing"
 
+	"github.com/slack-go/slack"
 	"github.com/slack-go/slack/slackevents"
+
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/slackbot"
 )
 
 func TestToInbound(t *testing.T) {
@@ -23,5 +26,24 @@ func TestToInbound(t *testing.T) {
 		if _, ok := toInbound(ev, "UB"); ok {
 			t.Errorf("%s should be ignored", name)
 		}
+	}
+}
+
+func TestToAction(t *testing.T) {
+	cb := slack.InteractionCallback{Type: slack.InteractionTypeBlockActions}
+	cb.User.ID = "U1"
+	cb.Channel.ID = "C1"
+	cb.Container.MessageTs, cb.Container.ThreadTs = "5.5", "5.0"
+	cb.ActionCallback.BlockActions = []*slack.BlockAction{{ActionID: "other"}, {ActionID: slackbot.ActionReject, Value: `{"t":"x"}`}}
+	a, ok := toAction(cb)
+	if !ok || a.Channel != "C1" || a.MessageTS != "5.5" || a.ThreadTS != "5.0" || a.User != "U1" || a.ActionID != slackbot.ActionReject || a.Value != `{"t":"x"}` {
+		t.Errorf("action = %+v %v", a, ok)
+	}
+	cb.ActionCallback.BlockActions = []*slack.BlockAction{{ActionID: "other"}}
+	if _, ok := toAction(cb); ok {
+		t.Error("an unrelated button should be ignored")
+	}
+	if _, ok := toAction(slack.InteractionCallback{Type: slack.InteractionTypeViewSubmission}); ok {
+		t.Error("only block_actions carry the buttons")
 	}
 }
