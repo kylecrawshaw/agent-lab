@@ -1,0 +1,13 @@
+# Image generation as an MCP tool server (company/mcp-studio). It holds the
+# model key, so an agent sandbox only gets the generate_image tool and a link
+# to the result.
+apiVersion: api.kagent.dev/v1alpha3
+kind: RemoteMCPServer
+metadata:
+  name: design-studio
+spec:
+  description: Generates images from a text prompt and returns a link to each one.
+  url: http://design-studio.company.svc.cluster.local:8080/mcp
+  protocol: STREAMABLE_HTTP
+  # One image can take most of a minute.
+  timeout: 180s

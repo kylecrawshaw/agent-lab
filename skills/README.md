@@ -12,6 +12,7 @@ skills/acme/
   policy-answer/SKILL.md     answer from the handbook, with a citation
   expense-review/SKILL.md    check an expense against the policy
   brand-voice/SKILL.md       write in Acme's voice
+  brand-visuals/SKILL.md     make images in Acme's visual identity
   customer-email/SKILL.md    customer emails: short, specific, one ask
   meeting-notes/SKILL.md     decisions, owners, dates
   weekly-update/SKILL.md     a status update people outside the team can read

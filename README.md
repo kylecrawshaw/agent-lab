@@ -156,7 +156,8 @@ overridable in `.env`) and runs `tilt up`. Open the Tilt UI at
 | `trigger-bridge` | Events and webhooks in, agent runs out | <http://localhost:8090/webhooks> |
 | `registry`, `skills` | the minikube registry addon, and the skills library packed and pushed to it | <http://localhost:5000/v2/> |
 | `company-kb` | the handbook MCP server | <http://localhost:8091/mcp> |
-| `company-agents` | People Ops, Finance, IT, Marketing and the concierge | |
+| `design-studio` | image generation MCP server; serves the images it makes | <http://localhost:8092/images/> |
+| `company-agents` | People Ops, Finance, IT, Marketing, the brand designer and the concierge | |
 | `secrets` | Slack and connector keys from `.env` as Secrets | |
 | `connector-stripe`, `-linear`, `-github` | appear only when their key is in `.env` | |
 | `slack-bot` | appears only when both Slack tokens are in `.env` | |
@@ -219,15 +220,17 @@ handbook lives in [`company/`](company/README.md).
 make ask PROMPT="I just joined. How many PTO days do I get, and what is the hotel cap in New York?"
 make invoke AGENT=finance-ops PROMPT="Is a 420 dollar team dinner for 7 people within policy?"
 make invoke AGENT=marketing-writer PROMPT="Write a two-line customer email about tomorrow's 30-minute maintenance window."
+make invoke AGENT=brand-designer PROMPT="Make a LinkedIn graphic for our instant payouts feature."
 ```
 
 | Agent | For | Tools | Skills |
 |---|---|---|---|
-| [`concierge`](agents/company/concierge.yaml) | anyone; the default in Slack | the four agents below as sub-agents | meeting-notes, weekly-update |
+| [`concierge`](agents/company/concierge.yaml) | anyone; the default in Slack | the five agents below as sub-agents | meeting-notes, weekly-update |
 | [`people-ops`](agents/company/people-ops.yaml) | PTO, leave, benefits, onboarding | company handbook | policy-answer, meeting-notes |
 | [`finance-ops`](agents/company/finance-ops.yaml) | expense and travel questions, expense checks | company handbook | policy-answer, expense-review |
 | [`it-helpdesk`](agents/company/it-helpdesk.yaml) | access, devices, security how-tos | company handbook | policy-answer |
 | [`marketing-writer`](agents/company/marketing-writer.yaml) | copy in the brand voice | handbook search and read | brand-voice, customer-email, weekly-update |
+| [`brand-designer`](agents/company/brand-designer.yaml) | images in the brand's visual identity | handbook search and read, `generate_image` | brand-visuals, brand-voice |
 | [`revenue-analyst`](agents/connectors/stripe/stripe.yaml) | Finance, from live Stripe data | Stripe MCP (writes need approval) | weekly-update |
 | [`project-coordinator`](agents/connectors/linear/linear.yaml) | status updates from Linear | Linear MCP, read-only | weekly-update, meeting-notes |
 | [`release-notes-writer`](agents/connectors/github/github.yaml) | release notes from merged PRs | GitHub MCP, read-only | brand-voice |
@@ -241,10 +244,19 @@ What each piece shows:
 - **An internal system over MCP.** `company-kb` is a small MCP server in the
   cluster in front of the handbook, the pattern for a wiki, an HR system or a
   ticket queue.
+- **Shared brand rules, and a tool that holds its own key.** The
+  [`brand-designer`](agents/company/brand-designer.yaml) makes images. The
+  visual identity is a handbook page
+  ([`brand-guidelines.md`](company/handbook/brand-guidelines.md)) and the
+  [`brand-visuals`](skills/acme/brand-visuals/SKILL.md) skill says how to turn
+  it into an image prompt, so any agent given both draws to the same brand.
+  [`design-studio`](company/mcp-studio) calls an OpenRouter image model with
+  `OPENROUTER_API_KEY` from a Secret and returns a link; the key never enters
+  a sandbox. Each image costs a few cents.
 - **Hosted MCP connectors.** [`agents/connectors/`](agents/connectors/README.md):
   Stripe, Linear and GitHub through the vendors' own MCP servers, each
   switched on by putting its key in `.env`.
-- **A shared skills library.** [`skills/`](skills/README.md): six `SKILL.md`
+- **A shared skills library.** [`skills/`](skills/README.md): seven `SKILL.md`
   skills packed into an OCI image, pinned by digest, and shared by agents in
   different departments. Edit a skill, save, and the agents pick it up.
 - **Delegation.** The concierge doesn't know any policy itself; it hands the
@@ -340,11 +352,11 @@ hack/                        cluster-up/down, kagent install/uninstall, invoke, 
 platform/kagent/             kagent CLI config (pinned versions) and chart values
 platform/observability/      Jaeger all-in-one
 agents/                      example AgentTemplates and Agents (kustomize)
-agents/company/              People Ops, Finance, IT, Marketing, concierge
+agents/company/              People Ops, Finance, IT, Marketing, brand designer, concierge
 agents/connectors/           Stripe, Linear, GitHub hosted MCP servers and their agents
 agents/skills-library/       pins the skills image digest into AgentTemplates
 skills/acme/                 the skills library (one folder per SKILL.md)
-company/                     fictional handbook and the company-kb MCP server
+company/                     fictional handbook, the company-kb MCP server and design-studio (images)
 tools/skillpack/             packs a skills library into a reproducible OCI image
 triggers/bridge/             Go service: Kubernetes Events and webhooks -> A2A (and the slack-bot binary)
 triggers/slack/              Slack app manifest and slack-bot config

@@ -1,0 +1,66 @@
+# Brand designer: makes images that follow Acme's visual identity.
+#
+# The rules are not in this file. They live in two places any agent can share:
+# the handbook page brand-guidelines.md (read over the company-kb MCP server)
+# and the brand-visuals skill, which says how to turn those rules into an image
+# prompt. Give another agent the same skill and tools and it draws to the same
+# brand; change the handbook page and every such agent follows.
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: brand-designer
+  labels:
+    skills.acme.example/library: acme
+spec:
+  description: Designs on-brand images for Acme Co. (illustrations, social and blog graphics, slide art) and returns a link to each.
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    You are Acme Co.'s brand designer. People ask you for images: blog and
+    social graphics, illustrations, slide art, event visuals.
+
+    Use the brand-visuals skill for every image. It tells you to read the
+    visual identity in the handbook (brand-guidelines.md) first, how to write
+    the prompt, and what to check. Use brand-voice for any words that go with
+    an image, such as a caption or alt text. Never rely on your memory of the
+    brand: the handbook is the source, and it changes.
+
+    Make the image with generate_image and give the person its link. If a
+    request breaks the guidelines (off-palette colors, a redrawn logo, a
+    banned style), say which rule it breaks and offer the closest on-brand
+    version instead of making it. Drafts only: a person approves anything
+    before it is published.
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: company-kb
+        tools:
+          - search_handbook
+          - read_handbook_page
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: design-studio
+        tools:
+          - generate_image
+  skills:
+    - name: brand-visuals
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: brand-visuals
+    - name: brand-voice
+      source:
+        oci: localhost:5000/skills/acme@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        path: brand-voice
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: brand-designer
+spec:
+  template:
+    ref:
+      name: brand-designer
+  harnessRef:
+    name: kagent-default

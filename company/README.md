@@ -14,7 +14,17 @@ that something: a small handbook and an MCP server that serves it.
   returns the best line with its line number, so agents can cite where a rule
   comes from.
 
-Agents reach it through the `company-kb` RemoteMCPServer in
+- [`mcp-studio/`](mcp-studio): `design-studio`, a Go MCP server with one
+  tool, `generate_image`. It sends the prompt to an OpenRouter image model
+  (`--model` in [`deploy/design-studio.yaml`](mcp-studio/deploy/design-studio.yaml)),
+  saves the result, and returns a link under <http://localhost:8092/images/>.
+  The key comes from `OPENROUTER_API_KEY` in `.env` through the
+  `company/design-studio` Secret (`make secrets`); without it the tool says
+  how to turn it on. Images live in the pod and go when it restarts.
+  The rules for those images are the "Visual identity" section of
+  [`handbook/brand-guidelines.md`](handbook/brand-guidelines.md).
+
+Agents reach `company-kb` through the `company-kb` RemoteMCPServer in
 [`agents/company/`](../agents/company). To poke at it yourself, Tilt forwards
 it to <http://localhost:8091/mcp>, so an MCP client such as the MCP Inspector
 can connect:

@@ -71,6 +71,7 @@ changes.
 |---|---|
 | `@acme-agents how many PTO days do I get?` | the concierge, which asks People Ops |
 | `@acme-agents finance: can I expense a $70 dinner?` | finance-ops directly (an alias) |
+| `@acme-agents design: a blog header about smart routing` | brand-designer, which replies with a link to the image |
 | a DM: `it: my laptop won't connect to the VPN` | it-helpdesk |
 | a reply in the bot's thread, no mention | the same agent and the same kagent Session, so it remembers the thread |
 | `@acme-agents help` | the list of aliases |

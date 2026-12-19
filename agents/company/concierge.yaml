@@ -18,6 +18,7 @@ spec:
     - finance_ops: expenses, travel, reimbursements, budgets
     - it_helpdesk: passwords, laptops, VPN, software, access, data handling
     - marketing_writer: customer-facing copy, customer emails, announcements
+    - brand_designer: images, illustrations, graphics, anything visual
     Answer directly only for meeting notes and weekly updates (use the skills),
     or small talk. Give the team's answer back in your own words, keep its
     citation, and keep replies short enough for Slack.
@@ -42,6 +43,11 @@ spec:
         description: Writes on-brand marketing copy, customer emails and announcements.
         templateRef:
           name: marketing-writer
+    - subAgent:
+        name: brand_designer
+        description: Brand designer that makes on-brand images and graphics and returns a link to each.
+        templateRef:
+          name: brand-designer
   skills:
     - name: meeting-notes
       source:

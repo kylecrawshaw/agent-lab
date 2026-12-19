@@ -19,6 +19,7 @@ aliases:
   finance: kagent/finance-ops
   it: kagent/it-helpdesk
   marketing: kagent/marketing-writer
+  design: kagent/brand-designer
   k8s: kagent/k8s-triage
   # Connector agents (agents/connectors/), when their key is in .env.
   revenue: kagent/revenue-analyst

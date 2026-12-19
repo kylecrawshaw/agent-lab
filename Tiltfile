@@ -31,6 +31,7 @@ JAEGER_PORT = os.getenv('JAEGER_UI_PORT', '16686')
 BRIDGE_PORT = os.getenv('BRIDGE_PORT', '8090')
 REGISTRY_PORT = os.getenv('REGISTRY_PORT', '5000')
 KB_PORT = os.getenv('COMPANY_KB_PORT', '8091')
+STUDIO_PORT = os.getenv('DESIGN_STUDIO_PORT', '8092')
 
 def dotenv():
     """Keys in .env (gitignored). Reading it here also reloads the Tiltfile
@@ -174,6 +175,14 @@ custom_build(
     # node, and the pod fails with ErrImagePull from docker.io.
     skips_local_docker=True,
 )
+custom_build(
+    'design-studio',
+    'docker build -t $EXPECTED_REF company/mcp-studio && minikube -p %s image load $EXPECTED_REF' % PROFILE,
+    deps=['company/mcp-studio'],
+    ignore=['company/mcp-studio/deploy'],
+    disable_push=True,
+    skips_local_docker=True,
+)
 company_yaml = kustomize('company')
 k8s_yaml(company_yaml)
 k8s_resource(
@@ -185,12 +194,22 @@ k8s_resource(
     labels=['company'],
 )
 
+# Image generation for the brand-designer agent. People open the images it
+# returns through this port-forward.
+k8s_resource(
+    'design-studio',
+    port_forwards=['%s:8080' % STUDIO_PORT],
+    resource_deps=['company-kb'],
+    links=[link('http://localhost:%s/healthz' % STUDIO_PORT, 'design-studio (images at /images/)')],
+    labels=['company'],
+)
+
 company_agents_yaml = kustomize('agents/company')
 k8s_yaml(company_agents_yaml)
 k8s_resource(
     new_name='company-agents',
     objects=objects_of(company_agents_yaml),
-    resource_deps=['kagent', 'skills', 'company-kb'],
+    resource_deps=['kagent', 'skills', 'company-kb', 'design-studio'],
     labels=['company'],
 )
 
