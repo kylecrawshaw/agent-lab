@@ -1,0 +1,6 @@
+# Written by the Slack CLI for your own app and login; hooks.json is the only
+# file here that belongs in git.
+apps.json
+apps.dev.json
+config.json
+cache/

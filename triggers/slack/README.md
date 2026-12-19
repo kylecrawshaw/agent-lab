@@ -20,8 +20,11 @@ the same image as the trigger bridge.
 
 Use a workspace you can install apps in; a free sandbox workspace is fine.
 
-1. Go to <https://api.slack.com/apps>, **Create New App**, **From a manifest**,
-   pick the workspace, and paste [`manifest.yaml`](manifest.yaml).
+1. Create the app from [`manifest.yaml`](manifest.yaml), either way:
+   - `make slack-app`, which uses the [Slack CLI](#with-the-slack-cli) and
+     opens the app's settings for the next two steps, or
+   - by hand: <https://api.slack.com/apps>, **Create New App**, **From a
+     manifest**, pick the workspace, and paste the file.
 2. **Basic Information** -> **App-Level Tokens** -> **Generate Token and
    Scopes**, add the `connections:write` scope. Copy the `xapp-...` token.
 3. **Install App** -> **Install to Workspace**. Copy the **Bot User OAuth
@@ -43,6 +46,24 @@ Use a workspace you can install apps in; a free sandbox workspace is fine.
 
 The tokens only live in `.env` (gitignored) and in that Secret. Remove them
 from `.env` and the Secret is deleted and the bot stops.
+
+## With the Slack CLI
+
+`make slack-app` needs a current [Slack CLI](https://docs.slack.dev/tools/slack-cli/)
+(4.x; Homebrew's `slack-cli` cask is too old). It is interactive: it logs you
+in if needed, asks for the workspace, creates the app from `manifest.yaml`,
+installs it, and opens the app's settings so you can copy the two tokens.
+
+Run it again after editing `manifest.yaml` and it updates the same app
+instead of making a new one. The CLI remembers the app in
+`triggers/slack/.slack/`, which is gitignored apart from `hooks.json`.
+`SLACK_APP_ENV=local make slack-app` makes a separate "(local)" copy.
+
+The bot uses Socket Mode, so the manifest holds no URLs today and Slack needs
+no tunnel to reach it. If you add something Slack must call over HTTP (a
+request URL for events, slash commands or an OAuth redirect), put the URL in
+`manifest.yaml` and re-run `make slack-app` whenever the tunnel address
+changes.
 
 ## Talk to it
 

@@ -65,6 +65,10 @@ openrouter: ## Send PROMPT straight to OpenRouter (no cluster), e.g. make openro
 skills: ## Re-pin the skills library digest after editing skills/ (no push; Tilt pushes)
 	hack/skills-publish.sh --no-push
 
+.PHONY: slack-app
+slack-app: ## Create the Slack app with the Slack CLI (interactive); run again to push manifest changes
+	hack/slack-app.sh
+
 .PHONY: secrets
 secrets: ## Copy Slack and connector keys from .env into Kubernetes Secrets
 	hack/secrets.sh
