@@ -57,6 +57,7 @@ provider_key_var() {
     AzureOpenAI) echo AZURE_OPENAI_API_KEY ;;
     Gemini) echo GOOGLE_API_KEY ;;
     Ollama) echo "" ;;
-    *) die "unsupported MODEL_PROVIDER '$1' for this repo (OpenAI, Anthropic, AzureOpenAI, Gemini, Ollama)" ;;
+    OpenRouter) echo OPENROUTER_API_KEY ;;
+    *) die "unsupported MODEL_PROVIDER '$1' for this repo (OpenAI, Anthropic, AzureOpenAI, Gemini, Ollama, OpenRouter)" ;;
   esac
 }

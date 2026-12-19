@@ -98,7 +98,8 @@ make env          # copies .env.example to .env
 $EDITOR .env      # set MODEL_PROVIDER and its key, e.g. OPENAI_API_KEY=...
 ```
 
-- `MODEL_PROVIDER` (OpenAI, Anthropic, AzureOpenAI, Gemini or Ollama) picks the
+- `MODEL_PROVIDER` (OpenAI, Anthropic, AzureOpenAI, Gemini, Ollama or
+  [OpenRouter](#openrouter)) picks the
   provider of the `default-model-config` ModelConfig that every example agent
   uses. `kagent install` reads the matching key from the environment and stores
   it in a Secret (for example `kagent-openai`).
@@ -106,6 +107,33 @@ $EDITOR .env      # set MODEL_PROVIDER and its key, e.g. OPENAI_API_KEY=...
   own Secret too, read from stdin rather than the command line, so you can add
   a second ModelConfig. See [`agents/models/anthropic.yaml`](agents/models/anthropic.yaml).
 - Ollama needs no key.
+
+### OpenRouter
+
+[OpenRouter](https://openrouter.ai) serves many models behind one key and one
+OpenAI-compatible API. Create a key at <https://openrouter.ai/keys> and set
+`OPENROUTER_API_KEY` in `.env` (or export it in your shell).
+
+```bash
+make openrouter PROMPT="Say hello in five words."
+OPENROUTER_MODEL=anthropic/claude-opus-5.5 hack/openrouter.sh "Say hello."
+```
+
+[`hack/openrouter.sh`](hack/openrouter.sh) sends one request to OpenRouter's
+Responses API, with no cluster involved, and reports a bad key, an unknown
+model slug, spent credits, rate limits and incomplete responses in plain
+words. Models are picked by slug from <https://openrouter.ai/models>; the
+default is `anthropic/claude-haiku-5.5`.
+
+To run every example agent on OpenRouter, set `MODEL_PROVIDER=OpenRouter` in
+`.env`, and `OPENROUTER_MODEL` to choose the slug. kagent has no OpenRouter
+provider, so `hack/kagent-install.sh` installs with the OpenAI provider and
+points `default-model-config` at `https://openrouter.ai/api/v1`, with the key
+in the `kagent-openrouter` Secret. No `OPENAI_API_KEY` is needed.
+
+To use it next to another default provider instead, apply
+[`agents/models/openrouter.yaml`](agents/models/openrouter.yaml) and set a
+template's `modelConfig.name` to `openrouter`.
 
 ## Bring it up
 
