@@ -18,6 +18,15 @@ if [[ "$(uname -s)" == "Linux" ]]; then
   fi
 fi
 
+# minikube before 1.39 can't run Kubernetes 1.37: its node image ships a
+# containerd without the CRI RuntimeConfig call, and kubeadm init fails with
+# "connection refused" on :8443.
+mk_version="$(minikube version --short 2>/dev/null | sed 's/^v//')"
+IFS=. read -r mk_major mk_minor _ <<<"${mk_version:-0.0.0}"
+if ((mk_major < 1 || (mk_major == 1 && mk_minor < 39))); then
+  die "minikube ${mk_version:-unknown} is too old for Kubernetes ${K8S_VERSION}; install 1.39 or newer (brew upgrade minikube), then run: minikube delete -p ${MINIKUBE_PROFILE}"
+fi
+
 status="$(minikube status -p "${MINIKUBE_PROFILE}" --format '{{.APIServer}}' 2>/dev/null || true)"
 if [[ "${status}" == *Running* ]]; then
   log "minikube profile '${MINIKUBE_PROFILE}' is already running"
