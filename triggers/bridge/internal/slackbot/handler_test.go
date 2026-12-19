@@ -16,7 +16,7 @@ import (
 	a2atypes "github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/a2a"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/a2a"
 )
 
 type posted struct{ channel, thread, text string }

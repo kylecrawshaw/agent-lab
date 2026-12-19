@@ -23,8 +23,8 @@ import (
 	"github.com/slack-go/slack/slackevents"
 	"github.com/slack-go/slack/socketmode"
 
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/a2a"
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/slackbot"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/a2a"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/slackbot"
 )
 
 type slackAPI struct{ api *slack.Client }

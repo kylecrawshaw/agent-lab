@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/a2a"
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/config"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/a2a"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/config"
 )
 
 func repoFile(t *testing.T, rel string) []byte {

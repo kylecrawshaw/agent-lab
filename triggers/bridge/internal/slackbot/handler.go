@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kylecrawshaw/inference/triggers/bridge/internal/a2a"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/a2a"
 )
 
 // Inbound is a Slack message the bot was asked to handle, already flattened

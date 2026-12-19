@@ -1,4 +1,4 @@
-module github.com/kylecrawshaw/inference/triggers/bridge
+module github.com/kylecrawshaw/agent-lab/triggers/bridge
 
 go 1.27
 
