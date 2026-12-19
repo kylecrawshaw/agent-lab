@@ -72,7 +72,7 @@ on the next message. kagent 1.0 installs and drives Substrate itself.
 | kubectl | 1.37+ | |
 | [Helm](https://helm.sh/docs/intro/install/) | 3.x | the kagent CLI shells out to it |
 | [Tilt](https://docs.tilt.dev/install.html) | 0.33+ | written against 0.38 |
-| kagent CLI | **1.0.2** | `curl -sL https://kagent.dev/install \| bash -s -- --version v1.0.2` |
+| kagent CLI | **1.0.2** | `make kagent-cli` downloads the release binary into `./bin` and checks its SHA-256; the scripts use it first |
 | jq, curl | | used by the scripts |
 | Go | 1.27 | packs the skills library (Tilt runs it) and runs the tests; the images build in Docker |
 

@@ -3,6 +3,9 @@
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# Tools installed by the repo (make kagent-cli) come first.
+PATH="${ROOT}/bin:${PATH}"
+
 # Load .env (gitignored) so model keys and overrides never live in tracked files.
 if [[ -f "${ROOT}/.env" ]]; then
   set -a
