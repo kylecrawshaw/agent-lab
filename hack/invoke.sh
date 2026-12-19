@@ -41,8 +41,9 @@ jq -r '
     | [ "session (contextId): \($r.contextId // "-")",
         "task: \($r.id // $r.taskId // "-")  state: \($r.status.state // "-")",
         "",
-        ( ([$r.artifacts[]?.parts[]?.text // empty] | join("\n")) as $art
+        # One artifact can arrive as many streamed parts: join them as they are.
+        ( ([$r.artifacts[]? | [.parts[]?.text // empty] | join("") | select(. != "")] | join("\n")) as $art
           | if $art != "" then $art
-            else ([$r.status.message.parts[]?.text // empty, $r.parts[]?.text // empty] | join("\n")) end )
+            else ([$r.status.message.parts[]?.text // empty, $r.parts[]?.text // empty] | join("")) end )
       ] | join("\n")
   end' <<<"${resp}"
