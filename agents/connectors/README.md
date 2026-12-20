@@ -10,6 +10,7 @@ stores it as a Secret and applies the folder.
 | [`linear/`](linear/linear.yaml) | `https://mcp.linear.app/mcp/readonly` | `project-coordinator` | Ops and program managers: status updates from issues and projects | `LINEAR_API_KEY` |
 | [`github/`](github/github.yaml) | `https://api.githubcopilot.com/mcp/readonly` | `release-notes-writer` | Marketing and support: customer-facing release notes from merged PRs | `GITHUB_TOKEN` |
 | [`github/`](github/coder.yaml) | the same, plus `https://api.githubcopilot.com/mcp/` for writes | `coder` | Engineering: a coding agent that opens pull requests | `GITHUB_TOKEN` with write access |
+| [`github/`](github/pr-checks.yaml) | the read-only endpoint | `pr-checks-watcher` | Engineering: reports all checks on a repository's open pull requests, polled by the bridge's `polls:` rule (see [triggers](../../triggers/README.md)) | `GITHUB_TOKEN` with Checks and Commit statuses read |
 
 Each agent also gets the company handbook tools and skills from the Acme
 library, so for example the release notes come out in the brand voice from
@@ -48,15 +49,7 @@ the MCP tools.
   `requireApproval`. A run pauses at every one until you approve it in the
   kagent UI. The prompt forbids commits to the default branch and merges.
 - **The token** needs Contents and Pull requests read/write on the
-  repositories it may change, and Checks and Commit statuses read to see CI
-  results. A read-only token still lets it review code.
-- **Checks.** After opening a pull request, `coder` reads its checks through
-  the read-only endpoint (`pull_request_read` with `get_check_runs` and
-  `get_status`) and polls them with `sleep` in the sandbox shell. The defaults
-  are every 30 seconds for up to 10 minutes, over all checks. They live in the
-  `coder` system prompt in [`github/coder.yaml`](github/coder.yaml); a task can
-  override them ("watch only `build`, poll every 60 seconds"). It reports and
-  never re-runs checks or pushes fixes unless asked.
+  repositories it may change. A read-only token still lets it review code.
 - **The model** must speak the Anthropic API. `claude-openrouter` in the same
   file reaches Claude through OpenRouter's Anthropic-compatible endpoint with
   `OPENROUTER_API_KEY`; with an Anthropic key, use

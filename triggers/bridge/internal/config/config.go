@@ -1,7 +1,7 @@
 // Package config loads the trigger-bridge rule file.
 //
-// The file maps inputs (Kubernetes Events and HTTP webhooks) to kagent Agents
-// and a Go text/template prompt. It is mounted from a ConfigMap, so editing
+// The file maps inputs (Kubernetes Events, HTTP webhooks and timers) to kagent
+// Agents and a Go text/template prompt. It is mounted from a ConfigMap, so editing
 // triggers/bridge/deploy/rules.yaml and letting Tilt re-apply it is the whole
 // workflow for adding a trigger.
 package config
@@ -31,6 +31,7 @@ type Config struct {
 
 	Events   []EventRule   `json:"events"`
 	Webhooks []WebhookRule `json:"webhooks"`
+	Polls    []PollRule    `json:"polls"`
 }
 
 // AgentRef is "namespace/name".
@@ -75,6 +76,22 @@ type WebhookRule struct {
 
 	tmpl *template.Template
 }
+
+// PollRule fires an Agent on a fixed interval. The agent does the polling
+// itself, with its own tools (for example GitHub PR checks), so the prompt is
+// the whole input.
+type PollRule struct {
+	Name   string   `json:"name"`
+	Agent  AgentRef `json:"agent"`
+	Prompt string   `json:"prompt"`
+	// Interval is the time between runs. Default 5m, minimum 30s.
+	Interval Duration `json:"interval"`
+
+	tmpl *template.Template
+}
+
+// MinPollInterval keeps a typo from turning into a model-bill and API-rate problem.
+const MinPollInterval = 30 * time.Second
 
 // Duration accepts Go duration strings in YAML.
 type Duration struct{ time.Duration }
@@ -150,6 +167,24 @@ func Parse(raw []byte) (*Config, error) {
 		}
 		r.tmpl = t
 	}
+	seen = map[string]bool{}
+	for i := range c.Polls {
+		r := &c.Polls[i]
+		if err := checkRule("polls", r.Name, r.Agent, r.Prompt, seen); err != nil {
+			return nil, err
+		}
+		if r.Interval.Duration == 0 {
+			r.Interval.Duration = 5 * time.Minute
+		}
+		if r.Interval.Duration < MinPollInterval {
+			return nil, fmt.Errorf("polls/%s: interval %v is below the %v minimum", r.Name, r.Interval.Duration, MinPollInterval)
+		}
+		t, err := compile(r.Name, r.Prompt)
+		if err != nil {
+			return nil, err
+		}
+		r.tmpl = t
+	}
 	return &c, nil
 }
 
@@ -180,6 +215,9 @@ func compile(name, prompt string) (*template.Template, error) {
 
 // Render executes the rule's prompt template.
 func (r *EventRule) Render(data any) (string, error) { return render(r.tmpl, data) }
+
+// Render executes the rule's prompt template.
+func (r *PollRule) Render(data any) (string, error) { return render(r.tmpl, data) }
 
 // Render executes the rule's prompt template.
 func (r *WebhookRule) Render(data any) (string, error) { return render(r.tmpl, data) }

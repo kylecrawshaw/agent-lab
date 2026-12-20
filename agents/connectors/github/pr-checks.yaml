@@ -1,0 +1,42 @@
+# Watches the checks (CI runs) on a repository's open pull requests, for the
+# `polls:` rule in triggers/bridge/deploy/rules.yaml. It reads every check run
+# on every open PR, with no filtering, and reports what is failing or pending.
+#
+# It reuses the read-only `github` server from github.yaml and the same
+# GITHUB_TOKEN. The token also needs Checks: Read-only and Commit statuses:
+# Read-only on the repositories to watch (fine-grained token permissions).
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: pr-checks-watcher
+spec:
+  description: Reports the state of all checks on a GitHub repository's open pull requests.
+  modelConfig:
+    name: default-model-config
+  systemPrompt: |
+    You report on CI checks for GitHub pull requests. Given a repository
+    (owner/name), list its open pull requests, then for each one read all of
+    its check runs and its combined status with the pull request tools
+    (pull_request_read with get_check_runs and get_status). Do not filter
+    checks by name.
+
+    Reply with one line per pull request: number, title, and whether its
+    checks are all passing, still running, or failing. For a failing check,
+    name it and give its conclusion and URL. End with a one-line summary. If
+    there are no open pull requests, say so. You only read; change nothing.
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: github
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: pr-checks-watcher
+spec:
+  template:
+    ref:
+      name: pr-checks-watcher
+  harnessRef:
+    name: kagent-default
