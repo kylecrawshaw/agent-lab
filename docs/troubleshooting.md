@@ -12,6 +12,18 @@ Problems seen while bringing the lab up. If yours is not here, open a [bug repor
   `cluster-up.sh` now stops early with this message. Upgrade minikube
   (`brew upgrade minikube`), then `minikube delete -p agent-lab` so the node is
   recreated from the newer image, and run `make cluster` again.
+- **`kagent CLI is '1.0.2', this repo pins 1.1.0`.** The CLI in `./bin` (or on
+  your `PATH`) is older than the version in `hack/lib.sh`. Run
+  `make kagent-cli`, which downloads the pinned release and checks its SHA-256.
+- **`this cluster runs kagent 1.0.2`.** The cluster was made before the lab
+  moved to kagent 1.1.0, and the lab crosses a minor version on a fresh
+  cluster: `make nuke && make up`. To keep the cluster, set
+  `KAGENT_UPGRADE_IN_PLACE=1` and re-run the `kagent` resource. That path is
+  untested here. Expect every worker pod to roll (each sandbox gets `SIGTERM`
+  and is suspended), the development PostgreSQL to be re-applied with a new
+  certificate, and every existing Session to stay on its 1.0.2 runtime until
+  you run `kagent agent session upgrade <id>` for it. There is no rollback. If you try
+  it, add what you saw here.
 - **`kagent` fails at the Substrate step with `context deadline exceeded`.**
   The `kagent` namespace needs the `ate.dev/api-access=true` label; the CLI sets
   it. Check with `kubectl get ns kagent --show-labels`, then re-run the `kagent`
