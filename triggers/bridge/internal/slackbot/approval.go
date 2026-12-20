@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,11 +15,21 @@ import (
 	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/a2a"
 )
 
-// Block Kit action IDs of the two approval buttons.
+// Block Kit action IDs of the approval controls.
 const (
-	ActionApprove = "tool_approve"
-	ActionReject  = "tool_reject"
+	ActionApprove = "tool_approve" // approve every call
+	ActionReject  = "tool_reject"  // reject every call
+	// ActionDecideEach submits one Approve or Reject per call.
+	ActionDecideEach = "tool_decide"
+	// ActionShowArgs opens a modal with the calls' full arguments.
+	ActionShowArgs = "tool_args"
 )
+
+// reasonBlockID is the optional "reason if you reject" input.
+const reasonBlockID = "reason"
+
+// decisionBlockID names the Approve/Reject choice of call i.
+func decisionBlockID(i int) string { return "d" + strconv.Itoa(i) }
 
 const (
 	maxArgsLen = 600  // per tool, so a big payload cannot fill the message
@@ -36,6 +47,8 @@ type Action struct {
 	// Values is the state of the message's input blocks when the button was
 	// pressed, by block ID: typed text, or the values of the chosen options.
 	Values map[string][]string
+	// TriggerID lets the click open a modal.
+	TriggerID string
 }
 
 // pending is what the buttons carry. Slack returns it verbatim on a click, so
@@ -51,9 +64,12 @@ type pending struct {
 	Handoff bool `json:"h,omitempty"`
 }
 
-// approvalBlocks renders a pause for tool approval as text plus Approve and
-// Reject buttons. Every pending call is decided together, so the message lists
-// them all. The caller falls back to the kagent UI link when res.Approval is nil.
+// approvalBlocks renders a pause for tool approval: the pending calls with
+// their arguments, an optional reason for a rejection (the agent reads it),
+// and Approve and Reject. Several calls also get an Approve or Reject choice
+// each and a Submit button; arguments cut for length get a button that shows
+// them whole. The caller falls back to the kagent UI link when res.Approval
+// is nil.
 func (h *Handler) approvalBlocks(agent, requester string, res *a2a.Result, handoff bool) (string, []slack.Block, pending) {
 	ap := res.Approval
 	_, name, _ := splitRef(agent)
@@ -70,25 +86,61 @@ func (h *Handler) approvalBlocks(agent, requester string, res *a2a.Result, hando
 		b.WriteString(escape(hint) + "\n")
 	}
 	ids := make([]string, 0, len(ap.Tools))
-	for _, t := range ap.Tools {
+	clipped := false
+	for i, t := range ap.Tools {
 		ids = append(ids, t.ID)
-		fmt.Fprintf(&b, "• `%s`", escape(t.Name))
+		if len(ap.Tools) > 1 {
+			fmt.Fprintf(&b, "%d. `%s`", i+1, escape(t.Name))
+		} else {
+			fmt.Fprintf(&b, "• `%s`", escape(t.Name))
+		}
 		if len(t.Args) > 0 {
-			b.WriteString(" ```" + escape(strings.ReplaceAll(clip(compactJSON(t.Args), maxArgsLen), "```", "'''")) + "```")
+			args := compactJSON(t.Args)
+			if len([]rune(args)) > maxArgsLen {
+				clipped = true
+			}
+			b.WriteString(" ```" + escape(strings.ReplaceAll(clip(args, maxArgsLen), "```", strings.Repeat("'", 3))) + "```")
 		}
 		b.WriteString("\n")
 	}
-	text := clip(strings.TrimSpace(b.String()), maxTextLen)
+	full := strings.TrimSpace(b.String())
+	if len([]rune(full)) > maxTextLen {
+		clipped = true
+	}
+	text := clip(full, maxTextLen)
 	p := pending{Agent: agent, TaskID: res.TaskID, ContextID: res.ContextID, Requester: requester, ToolIDs: ids, Handoff: handoff}
 	val, _ := json.Marshal(p)
+	blocks := []slack.Block{slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, text, false, false), nil, nil)}
+	if len(ap.Tools) > 1 {
+		for i, t := range ap.Tools {
+			opts := []*slack.OptionBlockObject{
+				slack.NewOptionBlockObject("approve", slack.NewTextBlockObject(slack.PlainTextType, "Approve", false, false), nil),
+				slack.NewOptionBlockObject("reject", slack.NewTextBlockObject(slack.PlainTextType, "Reject", false, false), nil),
+			}
+			label := slack.NewTextBlockObject(slack.PlainTextType, clip(fmt.Sprintf("%d. %s", i+1, t.Name), 150), false, false)
+			blocks = append(blocks, slack.NewInputBlock(decisionBlockID(i), label, nil, slack.NewRadioButtonsBlockElement("c"+strconv.Itoa(i), opts...)).WithOptional(true))
+		}
+	}
+	reason := slack.NewPlainTextInputBlockElement(slack.NewTextBlockObject(slack.PlainTextType, "Optional. The agent reads it.", false, false), "reason_text")
+	blocks = append(blocks, slack.NewInputBlock(reasonBlockID,
+		slack.NewTextBlockObject(slack.PlainTextType, "Reason, if you reject", false, false), nil, reason).WithOptional(true))
+
 	approve := slack.NewButtonBlockElement(ActionApprove, string(val), slack.NewTextBlockObject(slack.PlainTextType, "Approve", false, false))
 	approve.Style = slack.StylePrimary
 	reject := slack.NewButtonBlockElement(ActionReject, string(val), slack.NewTextBlockObject(slack.PlainTextType, "Reject", false, false))
 	reject.Style = slack.StyleDanger
-	return text, []slack.Block{
-		slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, text, false, false), nil, nil),
-		slack.NewActionBlock("tool_approval", approve, reject),
-	}, p
+	buttons := []slack.BlockElement{approve, reject}
+	if len(ap.Tools) > 1 {
+		approve.Text.Text, reject.Text.Text = "Approve all", "Reject all"
+		buttons = append(buttons, slack.NewButtonBlockElement(ActionDecideEach, string(val),
+			slack.NewTextBlockObject(slack.PlainTextType, "Submit choices", false, false)))
+	}
+	if clipped {
+		buttons = append(buttons, slack.NewButtonBlockElement(ActionShowArgs, string(val),
+			slack.NewTextBlockObject(slack.PlainTextType, "Show full arguments", false, false)))
+	}
+	blocks = append(blocks, slack.NewActionBlock("tool_approval", buttons...))
+	return text, blocks, p
 }
 
 // postApproval posts the buttons and starts the reminder and timeout timers.
@@ -261,30 +313,136 @@ func (h *Handler) HandleAction(ctx context.Context, a Action) {
 	if thread == "" {
 		thread = a.MessageTS
 	}
-	approved := a.ActionID == ActionApprove
-	if !h.Config.canApprove(p.Requester, a.User) {
+	if a.ActionID == ActionShowArgs {
+		h.showArgs(ctx, a, p)
+		return
+	}
+	if !h.allowed(ctx, p.Agent, p.Requester, a.User) {
 		// Forward nothing and leave the buttons: the right person can still click.
 		h.Log.Warn("approval click denied", "user", a.User, "requester", p.Requester, "agent", p.Agent,
-			"session_id", p.ContextID, "task_id", p.TaskID, "decision", decisionWord(approved), "at", h.now().UTC().Format(time.RFC3339))
-		msg := fmt.Sprintf("You can't decide this one. It needs %s.", h.Config.approverText(p.Requester))
+			"session_id", p.ContextID, "task_id", p.TaskID, "action", a.ActionID, "at", h.now().UTC().Format(time.RFC3339))
+		msg := fmt.Sprintf("You can't decide this one. It needs %s.", h.Config.whoMay(p.Agent, p.Requester))
 		if err := h.Slack.Ephemeral(ctx, a.Channel, a.User, thread, msg); err != nil {
 			h.Log.Error("post ephemeral refusal", "channel", a.Channel, "error", err)
 		}
 		return
+	}
+	verdicts := make([]bool, len(p.ToolIDs))
+	switch a.ActionID {
+	case ActionApprove:
+		for i := range verdicts {
+			verdicts[i] = true
+		}
+	case ActionDecideEach:
+		for i := range verdicts {
+			v := a.Values[decisionBlockID(i)]
+			if len(v) == 0 {
+				if err := h.Slack.Ephemeral(ctx, a.Channel, a.User, thread, "Choose Approve or Reject for every call, or use Approve all or Reject all."); err != nil {
+					h.Log.Error("post ephemeral", "channel", a.Channel, "error", err)
+				}
+				return
+			}
+			verdicts[i] = v[0] == "approve"
+		}
+	}
+	reason := ""
+	if v := a.Values[reasonBlockID]; len(v) > 0 {
+		reason = strings.TrimSpace(v[0])
 	}
 	// Two people can click at once, and Slack can redeliver: decide once.
 	if !h.claim("approval/" + a.Channel + "/" + a.MessageTS) {
 		return
 	}
 	h.stopWaiting(a.Channel + "/" + a.MessageTS)
-	verdict := "Rejected"
-	reason := "Rejected in Slack by " + a.User
-	emoji := "no_entry_sign"
-	if approved {
-		verdict, reason, emoji = "Approved", "", "white_check_mark"
+	note := decisionNote(a.User, verdicts, reason)
+	if reason == "" {
+		reason = "Rejected in Slack by " + a.User
 	}
-	h.decide(ctx, a.Channel, a.MessageTS, thread, p, approved, a.User,
-		fmt.Sprintf(":%s: %s by <@%s>", emoji, verdict, a.User), reason)
+	h.decide(ctx, a.Channel, a.MessageTS, thread, p, verdicts, a.User, note, reason)
+}
+
+// decisionNote replaces the approval message once it is decided. Calls are
+// numbered in the order the message listed them.
+func decisionNote(by string, verdicts []bool, reason string) string {
+	approved, rejected := 0, 0
+	for _, v := range verdicts {
+		if v {
+			approved++
+		} else {
+			rejected++
+		}
+	}
+	var note string
+	switch {
+	case rejected == 0:
+		note = fmt.Sprintf(":white_check_mark: Approved by <@%s>", by)
+	case approved == 0:
+		note = fmt.Sprintf(":no_entry_sign: Rejected by <@%s>", by)
+	default:
+		parts := make([]string, 0, len(verdicts))
+		for i, v := range verdicts {
+			parts = append(parts, fmt.Sprintf("%d %s", i+1, decisionWord(v)))
+		}
+		note = fmt.Sprintf(":ballot_box_with_check: Decided by <@%s>: %s", by, strings.Join(parts, ", "))
+	}
+	if reason != "" && rejected > 0 {
+		note += "\nReason: " + escape(clip(reason, 500))
+	}
+	return note
+}
+
+// showArgs opens a modal with the full arguments of every pending call, read
+// again from kagent, for whoever clicked (reading changes nothing).
+func (h *Handler) showArgs(ctx context.Context, a Action, p pending) {
+	thread := a.ThreadTS
+	if thread == "" {
+		thread = a.MessageTS
+	}
+	ns, name, err := splitRef(p.Agent)
+	if err != nil || h.Task == nil || a.TriggerID == "" {
+		return
+	}
+	res, err := h.Task(ctx, h.userID(p.Requester), ns, name, p.TaskID)
+	if err != nil || res.Approval == nil {
+		if err := h.Slack.Ephemeral(ctx, a.Channel, a.User, thread, "I couldn't read the calls from kagent. They may already be decided."); err != nil {
+			h.Log.Error("post ephemeral", "channel", a.Channel, "error", err)
+		}
+		return
+	}
+	var blocks []slack.Block
+	for i, t := range res.Approval.Tools {
+		if len(blocks) >= 98 {
+			break
+		}
+		blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, fmt.Sprintf("*%d. %s*", i+1, escape(t.Name)), false, false), nil, nil))
+		pretty, _ := json.MarshalIndent(t.Args, "", "  ")
+		for _, chunk := range splitRunes(strings.ReplaceAll(string(pretty), "```", strings.Repeat("'", 3)), 2900) {
+			if len(blocks) >= 99 {
+				break
+			}
+			blocks = append(blocks, slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, "```"+escape(chunk)+"```", false, false), nil, nil))
+		}
+	}
+	view := slack.ModalViewRequest{
+		Type:   slack.VTModal,
+		Title:  slack.NewTextBlockObject(slack.PlainTextType, "Tool arguments", false, false),
+		Close:  slack.NewTextBlockObject(slack.PlainTextType, "Close", false, false),
+		Blocks: slack.Blocks{BlockSet: blocks},
+	}
+	if err := h.Slack.OpenView(ctx, a.TriggerID, view); err != nil {
+		h.Log.Error("open arguments modal", "error", err)
+	}
+}
+
+// splitRunes cuts s into pieces of at most n characters.
+func splitRunes(s string, n int) []string {
+	r := []rune(s)
+	var out []string
+	for len(r) > n {
+		out = append(out, string(r[:n]))
+		r = r[n:]
+	}
+	return append(out, string(r))
 }
 
 func decisionWord(approved bool) string {
@@ -297,7 +455,7 @@ func decisionWord(approved bool) string {
 // decide sends a decision for every pending call to the task's own Agent,
 // replaces the buttons with note, and posts what the run does next. by is the
 // Slack user (or "system:timeout") that decided.
-func (h *Handler) decide(ctx context.Context, channel, messageTS, thread string, p pending, approved bool, by, note, reason string) {
+func (h *Handler) decide(ctx context.Context, channel, messageTS, thread string, p pending, verdicts []bool, by, note, reason string) {
 	// Drop the buttons first so the decision cannot be made twice.
 	if err := h.Slack.UpdateMessage(ctx, channel, messageTS, note, []slack.Block{
 		slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, note, false, false), nil, nil),
@@ -311,16 +469,19 @@ func (h *Handler) decide(ctx context.Context, channel, messageTS, thread string,
 		return
 	}
 	decisions := make([]a2a.Decision, 0, len(p.ToolIDs))
-	for _, id := range p.ToolIDs {
-		d := a2a.Decision{ID: id, Approved: approved}
-		if !approved {
+	approved := true
+	for i, id := range p.ToolIDs {
+		ok := i < len(verdicts) && verdicts[i]
+		d := a2a.Decision{ID: id, Approved: ok}
+		if !ok {
 			d.RejectionReason = reason
+			approved = false
 		}
 		decisions = append(decisions, d)
 	}
 	// The audit record: who decided what, on which Session and task, and when.
 	h.Log.Info("approval decision", "user", by, "requester", p.Requester, "agent", p.Agent,
-		"session_id", p.ContextID, "task_id", p.TaskID, "decision", decisionWord(approved), "at", h.now().UTC().Format(time.RFC3339))
+		"session_id", p.ContextID, "task_id", p.TaskID, "decision", decisionWord(approved), "verdicts", verdicts, "at", h.now().UTC().Format(time.RFC3339))
 	// The run resumes now and can take a while: show that it is working.
 	line := "Running the approved call..."
 	if !approved {
@@ -374,6 +535,12 @@ type waiter struct{ remind, expire *time.Timer }
 
 // watch starts the reminder and timeout timers for the approval message ts.
 func (h *Handler) watch(ctx context.Context, channel, ts, thread string, p pending) {
+	h.watchAt(ctx, channel, ts, thread, p, h.now())
+}
+
+// watchAt arms the timers for an approval posted at posted, and records it
+// in the wait store, so a restart can arm them again.
+func (h *Handler) watchAt(ctx context.Context, channel, ts, thread string, p pending, posted time.Time) {
 	remind, expire := h.Config.approvalRemind, h.Config.approvalExpire
 	if ts == "" || (remind <= 0 && expire <= 0) {
 		return
@@ -383,6 +550,18 @@ func (h *Handler) watch(ctx context.Context, channel, ts, thread string, p pendi
 	}
 	ctx = context.WithoutCancel(ctx) // the timers outlive the event that posted the buttons
 	key := channel + "/" + ts
+	if h.Waits != nil {
+		if err := h.Waits.put(key, waitRecord{Channel: channel, TS: ts, Thread: thread, Pending: p, Posted: posted}); err != nil {
+			h.Log.Error("save pending approval", "error", err)
+		}
+	}
+	elapsed := h.now().Sub(posted)
+	left := func(d time.Duration) time.Duration {
+		if l := d - elapsed; l > 0 {
+			return l
+		}
+		return 10 * time.Millisecond
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.waiting == nil {
@@ -390,11 +569,11 @@ func (h *Handler) watch(ctx context.Context, channel, ts, thread string, p pendi
 	}
 	w := &waiter{}
 	h.waiting[key] = w
-	if remind > 0 {
-		w.remind = time.AfterFunc(remind, func() { h.remind(ctx, key, channel, thread, p) })
+	if remind > 0 && elapsed < remind {
+		w.remind = time.AfterFunc(left(remind), func() { h.remind(ctx, key, channel, thread, p) })
 	}
 	if expire > 0 {
-		w.expire = time.AfterFunc(expire, func() { h.expire(ctx, key, channel, ts, thread, p) })
+		w.expire = time.AfterFunc(left(expire), func() { h.expire(ctx, key, channel, ts, thread, p) })
 	}
 }
 
@@ -407,6 +586,11 @@ func (h *Handler) stopWaiting(key string) bool {
 		return false
 	}
 	delete(h.waiting, key)
+	if h.Waits != nil {
+		if err := h.Waits.delete(key); err != nil {
+			h.Log.Error("forget pending approval", "error", err)
+		}
+	}
 	if w.remind != nil {
 		w.remind.Stop()
 	}
@@ -465,7 +649,7 @@ func (h *Handler) expire(ctx context.Context, key, channel, ts, thread string, p
 		})
 		return
 	}
-	h.decide(ctx, channel, ts, thread, p, false, "system:timeout",
+	h.decide(ctx, channel, ts, thread, p, make([]bool, len(p.ToolIDs)), "system:timeout",
 		fmt.Sprintf(":hourglass: Rejected: nobody decided within %s.", h.Config.approvalExpire),
 		fmt.Sprintf("Nobody approved it in Slack within %s", h.Config.approvalExpire))
 }

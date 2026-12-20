@@ -38,6 +38,11 @@ type Config struct {
 	// RequesterCanApprove lets the person who started a run decide its tool
 	// calls (default true). Set it to false to require one of Approvers.
 	RequesterCanApprove *bool `json:"requesterCanApprove"`
+	// ApproverGroups are Slack user group IDs whose members may decide any run.
+	ApproverGroups []string `json:"approverGroups"`
+	// AgentApprovals replaces approvers, approverGroups and
+	// requesterCanApprove for one agent ("namespace/name").
+	AgentApprovals map[string]ApprovalPolicy `json:"agentApprovals"`
 	// ApprovalReminderAfter is how long a pending approval waits before the
 	// bot reminds whoever may decide it, in the thread. Empty turns it off.
 	ApprovalReminderAfter string `json:"approvalReminderAfter"`
@@ -108,13 +113,16 @@ func ParseConfig(raw []byte) (*Config, error) {
 			return nil, fmt.Errorf("%s: %w", field, err)
 		}
 	}
-	for _, u := range c.Approvers {
-		if strings.TrimSpace(u) == "" {
-			return nil, fmt.Errorf("approvers must be Slack user IDs, not empty strings")
-		}
+	if err := validatePolicy("approvers", ApprovalPolicy{Approvers: c.Approvers, ApproverGroups: c.ApproverGroups, RequesterCanApprove: c.RequesterCanApprove}); err != nil {
+		return nil, err
 	}
-	if c.RequesterCanApprove != nil && !*c.RequesterCanApprove && len(c.Approvers) == 0 {
-		return nil, fmt.Errorf("requesterCanApprove: false needs at least one approver")
+	for agent, p := range c.AgentApprovals {
+		if _, _, err := splitRef(agent); err != nil {
+			return nil, fmt.Errorf("agentApprovals: %w", err)
+		}
+		if err := validatePolicy("agentApprovals."+agent, p); err != nil {
+			return nil, err
+		}
 	}
 	var err error
 	if c.approvalRemind, err = parseOptionalDuration(c.ApprovalReminderAfter); err != nil {

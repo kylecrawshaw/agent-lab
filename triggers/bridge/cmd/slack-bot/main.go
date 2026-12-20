@@ -146,6 +146,15 @@ func (s slackAPI) DeleteMessage(ctx context.Context, channel, ts string) error {
 	return err
 }
 
+func (s slackAPI) GroupMembers(ctx context.Context, group string) ([]string, error) {
+	return s.api.GetUserGroupMembersContext(ctx, group)
+}
+
+func (s slackAPI) OpenView(ctx context.Context, triggerID string, view slack.ModalViewRequest) error {
+	_, err := s.api.OpenViewContext(ctx, triggerID, view)
+	return err
+}
+
 func (s slackAPI) SetTitle(ctx context.Context, channel, threadTS, title string) error {
 	return s.api.SetAssistantThreadsTitleContext(ctx, slack.AssistantThreadsSetTitleParameters{
 		ChannelID: channel, ThreadTS: threadTS, Title: title,
@@ -252,6 +261,17 @@ func main() {
 			defer cancel()
 			return c.Task(ctx, namespace, agent, taskID)
 		},
+	}
+
+	// Pending approvals survive a restart when STATE_DIR is a volume.
+	if dir := strings.TrimSpace(os.Getenv("STATE_DIR")); dir != "" {
+		store, err := slackbot.OpenWaitStore(dir)
+		if err != nil {
+			log.Error("open state dir", "dir", dir, "error", err)
+			os.Exit(1)
+		}
+		h.Waits = store
+		h.RestoreWaits(ctx)
 	}
 
 	go func() {
@@ -372,7 +392,7 @@ func toInbound(data any, botUserID string) (slackbot.Inbound, bool) {
 // buttons are the action IDs the handler acts on; other interactions (a
 // radio button picked before Submit, say) need nothing.
 var buttons = map[string]bool{slackbot.ActionApprove: true, slackbot.ActionReject: true, slackbot.ActionAnswer: true,
-	slackbot.ActionStop: true, slackbot.ActionRetry: true}
+	slackbot.ActionStop: true, slackbot.ActionRetry: true, slackbot.ActionDecideEach: true, slackbot.ActionShowArgs: true}
 
 // toAction picks a known button out of a block_actions payload.
 func toAction(cb slack.InteractionCallback) (slackbot.Action, bool) {
@@ -395,7 +415,7 @@ func toAction(cb slack.InteractionCallback) (slackbot.Action, bool) {
 			return slackbot.Action{}, false
 		}
 		return slackbot.Action{Channel: channel, MessageTS: ts, ThreadTS: thread, User: cb.User.ID, ActionID: a.ActionID, Value: a.Value,
-			Values: stateValues(cb.BlockActionState)}, true
+			Values: stateValues(cb.BlockActionState), TriggerID: cb.TriggerID}, true
 	}
 	return slackbot.Action{}, false
 }

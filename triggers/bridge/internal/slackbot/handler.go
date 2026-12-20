@@ -65,6 +65,10 @@ type Slack interface {
 	StopStream(ctx context.Context, channel, ts string, chunks []slack.StreamChunk) error
 	// DeleteMessage removes a message the bot posted.
 	DeleteMessage(ctx context.Context, channel, ts string) error
+	// GroupMembers lists the user IDs in a Slack user group.
+	GroupMembers(ctx context.Context, group string) ([]string, error)
+	// OpenView opens a modal for the click that carried triggerID.
+	OpenView(ctx context.Context, triggerID string, view slack.ModalViewRequest) error
 }
 
 // Turn is the metadata on each answer the bot posts: which agent answered
@@ -107,6 +111,9 @@ type Handler struct {
 	AnswerStream  AnswerStreamer
 	// Cancel stops a run. Nil turns the Stop controls off.
 	Cancel Canceler
+	// Waits keeps pending approvals on disk so their reminders and timeouts
+	// survive a restart. Nil keeps them in memory only.
+	Waits *WaitStore
 	// Task lets the bot show approval buttons for a Session that the agent it
 	// asked started on another Agent. Nil leaves those to the agent's reply.
 	Task      TaskReader

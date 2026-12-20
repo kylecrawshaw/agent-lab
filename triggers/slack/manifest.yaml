@@ -37,6 +37,7 @@ oauth_config:
       - channels:history    # follow-ups in public-channel threads it is part of
       - groups:history      # ... and private channels it was invited to
       - reactions:write     # :eyes: while working, :white_check_mark: when done
+      - usergroups:read     # approverGroups: who is in a Slack user group
 settings:
   event_subscriptions:
     bot_events:

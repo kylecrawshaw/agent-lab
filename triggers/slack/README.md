@@ -88,24 +88,40 @@ buttons. A click answers the same kagent task and the bot posts the result in
 the thread, or the next approval if the run pauses again. Nothing is specific to
 a tool or an MCP server: the bot lists whatever kagent reports.
 
-- One click decides every call in that pause. To approve some and not others,
-  use the kagent UI.
-- Only the person who asked can click. The button carries their Slack user ID
-  (set when the run was posted, never taken from the click). Anyone else gets
-  an ephemeral message that only they see, nothing is sent to kagent, and the
-  buttons stay for the right person. `approvers` in
-  [`deploy/slack.yaml`](deploy/slack.yaml) is an opt-in extension: it adds Slack
-  user IDs who can decide any run, and `requesterCanApprove: false` leaves only
-  them. Leave `approvers` empty for strict requester-only.
+- **Approve** or **Reject** decides every call in the pause. When several
+  calls pause together, each gets its own Approve or Reject choice and
+  **Submit choices** sends them, so you can allow one and refuse another.
+- **Reason, if you reject.** Each approval has an optional text box. Whatever
+  you type goes to kagent as the `rejection_reason`, and the agent reads it
+  ("Tool call was rejected by user. Reason: ..."). With nothing typed, the
+  reason is "Rejected in Slack by <user ID>".
+- **Show full arguments.** Arguments are cut to 600 characters in the
+  message. When that hides anything, a button opens a modal with every call's
+  full arguments, read again from kagent.
+- Only the person who asked can click by default. The button carries their
+  Slack user ID (set when the run was posted, never taken from the click).
+  Anyone else gets an ephemeral message that only they see, nothing is sent
+  to kagent, and the buttons stay for the right person.
+- **Who else may decide.** `approvers` (Slack user IDs) and `approverGroups`
+  (Slack user group IDs, `S...`; membership is read from Slack at each click,
+  with `usergroups:read`) in [`deploy/slack.yaml`](deploy/slack.yaml) add
+  people who can decide any run; `requesterCanApprove: false` leaves only
+  them. `agentApprovals` sets the same three for one agent, so Stripe writes
+  can need Finance while `k8s_scale` needs on-call. The same rule decides who
+  may answer an agent's questions and stop its runs.
 - Every decision is logged by the bot as `approval decision` with `user`,
   `requester`, `agent`, `session_id`, `task_id`, `decision` and `at` (UTC).
   A refused click is logged as `approval click denied` with the same fields.
-- After the click the original message becomes "Approved by @user" (or
-  "Rejected"), without buttons, and the result is posted in the thread.
+- After the click the original message becomes "Approved by @user",
+  "Rejected by @user" or "Decided by @user: 1 approved, 2 rejected" (with the
+  reason), without buttons, and the result is posted in the thread.
 - **Nobody answers.** With `approvalReminderAfter` the requester is mentioned
   in the thread; with `approvalTimeout` the call is rejected ("fail closed")
   and the message says so. Both are off unless set, and a pause already decided
-  in the kagent UI is left alone. The timers are in memory and a restart drops them.
+  in the kagent UI is left alone. With `STATE_DIR` set (the deployment mounts
+  a small volume there), pending approvals are kept on disk and their timers
+  are armed again after a restart; one whose timeout passed meanwhile is
+  rejected straight away.
 - **A run with no Slack requester** (one a webhook or an Event started and a
   caller hands to `Handler.PresentUnowned`) is posted to
   `SLACK_APPROVAL_FALLBACK_CHANNEL` and only `SLACK_APPROVAL_FALLBACK_OWNER` (a

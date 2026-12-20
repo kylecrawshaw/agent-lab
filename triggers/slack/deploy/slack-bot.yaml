@@ -11,6 +11,8 @@ metadata:
     app.kubernetes.io/name: slack-bot
 spec:
   replicas: 1   # Socket Mode delivers each event to one connection; keep one replica
+  strategy:
+    type: Recreate  # the state volume is ReadWriteOnce
   selector:
     matchLabels:
       app.kubernetes.io/name: slack-bot
@@ -22,6 +24,7 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
+        fsGroup: 65532  # the image's nonroot user can write the state volume
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -36,6 +39,10 @@ spec:
               value: ""
             - name: SLACK_APPROVAL_FALLBACK_OWNER
               value: ""
+            # Pending approvals are kept here, so their reminder and timeout
+            # survive a restart.
+            - name: STATE_DIR
+              value: /var/lib/slack-bot
           envFrom:
             - secretRef:
                 name: slack-bot
@@ -60,7 +67,25 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /etc/slack-bot
+            - name: state
+              mountPath: /var/lib/slack-bot
       volumes:
         - name: config
           configMap:
             name: slack-bot-config
+        - name: state
+          persistentVolumeClaim:
+            claimName: slack-bot-state
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: slack-bot-state
+  namespace: kagent-triggers
+  labels:
+    app.kubernetes.io/name: slack-bot
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi

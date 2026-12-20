@@ -130,8 +130,8 @@ func (h *Handler) Stop(ctx context.Context, channel, thread, user string) {
 		}
 		return
 	}
-	if !h.Config.canApprove(requester, user) {
-		msg := fmt.Sprintf("You can't stop this run. It needs %s.", h.Config.approverText(requester))
+	if !h.allowed(ctx, agent, requester, user) {
+		msg := fmt.Sprintf("You can't stop this run. It needs %s.", h.Config.whoMay(agent, requester))
 		if err := h.Slack.Ephemeral(ctx, channel, user, thread, msg); err != nil {
 			h.Log.Debug("post ephemeral", "error", err)
 		}

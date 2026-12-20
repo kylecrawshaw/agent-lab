@@ -44,6 +44,15 @@ uiURL: http://localhost:8082
 approvers: []
 #  - U0123456789
 requesterCanApprove: true
+# Slack user groups (IDs, S...) whose members may decide any run.
+approverGroups: []
+#  - S0123456789
+# Per-agent rules replace the three above for that agent. For example, only
+# the finance group may approve Stripe writes:
+agentApprovals: {}
+#  kagent/revenue-analyst:
+#    approverGroups: [S0FINANCE]
+#    requesterCanApprove: false
 
 # How long a thread keeps its kagent Session in the bot's memory.
 threadTTL: 24h

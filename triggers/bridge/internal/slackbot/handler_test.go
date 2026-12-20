@@ -42,6 +42,8 @@ type fakeSlack struct {
 	lookups    int
 	streams    []string
 	deleted    []string
+	groups     map[string][]string
+	views      []slack.ModalViewRequest
 }
 
 func (f *fakeSlack) Reply(_ context.Context, channel, threadTS, text, as string) error {
@@ -95,6 +97,31 @@ func (f *fakeSlack) DeleteMessage(_ context.Context, channel, ts string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deleted = append(f.deleted, channel+"/"+ts)
+	return nil
+}
+
+func (f *fakeSlack) GroupMembers(_ context.Context, group string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.groups[group], nil
+}
+
+func (f *fakeSlack) OpenView(_ context.Context, triggerID string, view slack.ModalViewRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.views = append(f.views, view)
+	return nil
+}
+
+// actionsOf returns the buttons of a message's actions block.
+func actionsOf(t *testing.T, blocks []slack.Block) []slack.BlockElement {
+	t.Helper()
+	for _, b := range blocks {
+		if a, ok := b.(*slack.ActionBlock); ok {
+			return a.Elements.ElementSet
+		}
+	}
+	t.Fatalf("no actions block in %#v", blocks)
 	return nil
 }
 
@@ -463,14 +490,10 @@ func pausedRun(t *testing.T) (*Handler, *fakeSlack, *fakeKagent, Action) {
 	fk.state = a2atypes.TaskStateInputRequired
 	fk.approval = approvalPayload()
 	h.Handle(context.Background(), Inbound{Channel: "D9", ChannelType: "im", User: "UREQ", Text: "finance: refund order 7", TS: "9.1"})
-	if len(fs.replies) != 1 || len(fs.replies[0].blocks) != 2 {
+	if len(fs.replies) != 1 || len(fs.replies[0].blocks) == 0 {
 		t.Fatalf("want one message with blocks, got %+v", fs.replies)
 	}
-	actions, ok := fs.replies[0].blocks[1].(*slack.ActionBlock)
-	if !ok || len(actions.Elements.ElementSet) != 2 {
-		t.Fatalf("second block = %#v", fs.replies[0].blocks[1])
-	}
-	approve := actions.Elements.ElementSet[0].(*slack.ButtonBlockElement)
+	approve := actionsOf(t, fs.replies[0].blocks)[0].(*slack.ButtonBlockElement)
 	return h, fs, fk, Action{Channel: "D9", MessageTS: "9.2", ThreadTS: "9.1", User: "UREQ", ActionID: ActionApprove, Value: approve.Value}
 }
 
@@ -611,13 +634,13 @@ func TestHandedOffRunGetsButtons(t *testing.T) {
 	ctx := context.Background()
 	h.Handle(ctx, Inbound{Channel: "D9", ChannelType: "im", User: "UREQ", Text: "add a branch in owner/repo", TS: "9.1"})
 
-	if len(fs.replies) != 1 || len(fs.replies[0].blocks) != 2 {
+	if len(fs.replies) != 1 || len(fs.replies[0].blocks) != 3 { // calls, reason, buttons
 		t.Fatalf("want only the approval message, got %+v", fs.replies)
 	}
 	if fs.replies[0].as != "coder" || !strings.Contains(fs.replies[0].text, "`create_branch`") {
 		t.Errorf("approval = %q as %q", fs.replies[0].text, fs.replies[0].as)
 	}
-	approve := fs.replies[0].blocks[1].(*slack.ActionBlock).Elements.ElementSet[0].(*slack.ButtonBlockElement)
+	approve := actionsOf(t, fs.replies[0].blocks)[0].(*slack.ButtonBlockElement)
 	h.HandleAction(ctx, Action{Channel: "D9", MessageTS: "9.2", ThreadTS: "9.1", User: "UREQ", ActionID: ActionApprove, Value: approve.Value})
 
 	last := fk.calls[len(fk.calls)-1].Message
@@ -680,7 +703,7 @@ func TestApprovalMessageNamesRequesterAgentToolAndCarriesIDs(t *testing.T) {
 		t.Errorf("button payload = %+v", p)
 	}
 	// Both buttons carry the same payload.
-	b := fs.replies[0].blocks[1].(*slack.ActionBlock).Elements.ElementSet
+	b := actionsOf(t, fs.replies[0].blocks)
 	if b[0].(*slack.ButtonBlockElement).Value != b[1].(*slack.ButtonBlockElement).Value {
 		t.Error("Approve and Reject carry different payloads")
 	}
@@ -803,7 +826,7 @@ func TestRunWithoutRequesterGoesToTheFallbackOwner(t *testing.T) {
 	if len(fs.replies) != 1 || fs.replies[0].channel != "CFALL" || fs.replies[0].thread != "" || !strings.Contains(fs.replies[0].text, "<@UOWNER>") {
 		t.Fatalf("approval = %+v", fs.replies)
 	}
-	approve := fs.replies[0].blocks[1].(*slack.ActionBlock).Elements.ElementSet[0].(*slack.ButtonBlockElement)
+	approve := actionsOf(t, fs.replies[0].blocks)[0].(*slack.ButtonBlockElement)
 	act := Action{Channel: "CFALL", MessageTS: "9.2", User: "UBOSS", ActionID: ActionApprove, Value: approve.Value}
 	h.HandleAction(context.Background(), act)
 	if len(fk.calls) != 0 || len(fs.ephemerals) != 1 {

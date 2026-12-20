@@ -140,7 +140,7 @@ func (h *Handler) typedAnswer(ctx context.Context, in Inbound, key, text string)
 	h.mu.Lock()
 	p, ok := h.questions[key]
 	h.mu.Unlock()
-	if !ok || text == "" || !h.Config.canApprove(p.Requester, in.User) {
+	if !ok || text == "" || !h.allowed(ctx, p.Agent, p.Requester, in.User) {
 		return false
 	}
 	h.answer(ctx, in.Channel, p.MessageTS, p.Thread, p, in.User, func(*a2a.Question) ([][]string, string) {
@@ -160,8 +160,8 @@ func (h *Handler) handleAnswer(ctx context.Context, a Action) {
 	if thread == "" {
 		thread = a.MessageTS
 	}
-	if !h.Config.canApprove(p.Requester, a.User) {
-		msg := fmt.Sprintf("You can't answer this one. It needs %s.", h.Config.approverText(p.Requester))
+	if !h.allowed(ctx, p.Agent, p.Requester, a.User) {
+		msg := fmt.Sprintf("You can't answer this one. It needs %s.", h.Config.whoMay(p.Agent, p.Requester))
 		if err := h.Slack.Ephemeral(ctx, a.Channel, a.User, thread, msg); err != nil {
 			h.Log.Error("post ephemeral refusal", "channel", a.Channel, "error", err)
 		}
