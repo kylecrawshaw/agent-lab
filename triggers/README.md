@@ -9,18 +9,19 @@ GET  http://kagent-controller.kagent.svc:8083/agents/<namespace>/<agent>/.well-k
 
 A message without a `contextId` starts a new Session, and kagent deduplicates
 on `messageId`. Anything that can make that HTTP call is a trigger. This
-directory has one that covers the two common cases.
+directory has one that covers the common cases.
 
 ## trigger-bridge
 
-A small Go service (`triggers/bridge`) with two inputs and one output:
+A small Go service (`triggers/bridge`) with three inputs and one output:
 
 | Input | How it fires | Rule section |
 |---|---|---|
 | Kubernetes Events | watches `events.k8s.io/v1` cluster-wide, matches type, reason, kind, namespace and note text, with a per-object cooldown | `events:` |
 | HTTP webhooks | `POST /webhooks/<rule>` renders the rule's prompt from the JSON body; `POST /invoke/<ns>/<agent>` sends the body as is | `webhooks:` |
+| Timers | fires a prompt at an agent every `interval` (default 5m, minimum 30s), each time in a new Session. Ships off, with a commented `pr-checks` example that polls all checks on a repository's open pull requests | `polls:` |
 
-Both end in the same A2A `SendMessage` call. Everything is configured in
+All three end in the same A2A `SendMessage` call. Everything is configured in
 [`bridge/deploy/rules.yaml`](bridge/deploy/rules.yaml); Tilt turns it into a
 ConfigMap whose name hashes its content, so saving the file rolls the bridge.
 
@@ -69,7 +70,8 @@ half of this bridge; the rule fields map closely onto its `Hook` spec.
 
 ## Other trigger ideas
 
-- **Cron:** kagent 1.0 has scheduled runs in its gRPC API (no CRD or CLI
+- **Cron:** the bridge's `polls:` rules run an agent on an interval. For a real
+  schedule, kagent 1.0 has scheduled runs in its gRPC API (no CRD or CLI
   command yet). A Kubernetes CronJob running `curl` against the A2A endpoint is
   the simplest stand-in.
 - **Queues:** a consumer for NATS or Kafka is the same pattern as the webhook
