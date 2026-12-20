@@ -155,6 +155,32 @@ one or more questions. The bot posts them as a form in the thread:
 - questions from an agent the thread's agent handed work to (concierge to
   coder) are shown the same way, and the answer goes to that agent.
 
+### Progress, stop and retry
+
+The bot follows each run as it happens (A2A `SendStreamingMessage`), so a
+thread never sits silent:
+
+- **Tool steps.** Each tool call the agent makes shows as a step card under
+  the thread (Slack's streaming message: "Calling stripe_api_read", "Asking
+  people-ops" for a hand-off), ticked off as it finishes, and the thread's
+  status names the current step. A run that calls no tools shows only the
+  answer. Where Slack refuses a streaming message, the steps go in one plain
+  message that is edited in place.
+- **Stop.** After 15 seconds the thread gets a **Stop** button. Typing `stop`
+  in the thread, or Slack's own stop control on an agent thread
+  (`agent_session_stopped`), does the same: the bot cancels the kagent task
+  (`CancelTask`) and says who stopped it. The same people who may approve the
+  run's tool calls may stop it.
+- **One run at a time.** A message sent while the thread's agent is still
+  working gets an hourglass and runs when the current one finishes, in order.
+  kagent would otherwise refuse it after 10 seconds.
+- **Long runs.** Streams have no time limit. If the connection drops, the bot
+  subscribes to the task again (`SubscribeToTask`), then reads it
+  (`GetTask`), so the answer still arrives.
+- **Errors.** A failed message gets a **Retry** button for the person who
+  sent it. A busy Session (`KAGENT_SEND_NOT_ACCEPTED`) is retried quietly for
+  up to two minutes first.
+
 ## Configure routing
 
 [`deploy/slack.yaml`](deploy/slack.yaml) is the whole configuration. Saving it

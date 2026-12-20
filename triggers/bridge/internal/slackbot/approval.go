@@ -241,8 +241,15 @@ func (h *Handler) HandleAction(ctx context.Context, a Action) {
 	if h.now == nil {
 		h.now = time.Now
 	}
-	if a.ActionID == ActionAnswer {
+	switch a.ActionID {
+	case ActionAnswer:
 		h.handleAnswer(ctx, a)
+		return
+	case ActionStop:
+		h.Stop(ctx, a.Channel, a.Value, a.User)
+		return
+	case ActionRetry:
+		h.retry(ctx, a)
 		return
 	}
 	var p pending
@@ -323,7 +330,7 @@ func (h *Handler) decide(ctx context.Context, channel, messageTS, thread string,
 	defer done()
 	// The decision runs as the user who started the run: kagent ties a Session
 	// to its user, and with perSlackUser that is the requester, not the clicker.
-	res, err := h.Respond(ctx, h.userID(p.Requester), a2a.Response{
+	resp := a2a.Response{
 		Namespace: ns,
 		Agent:     name,
 		TaskID:    p.TaskID,
@@ -331,6 +338,15 @@ func (h *Handler) decide(ctx context.Context, channel, messageTS, thread string,
 		MessageID: messageID(channel, messageTS+"/"+decisionWord(approved)),
 		Decisions: decisions,
 		Metadata:  map[string]any{"trigger": "slack", "slackChannel": channel, "slackUser": by},
+	}
+	var stream func(a2a.Observer) (*a2a.Result, error)
+	if h.RespondStream != nil {
+		stream = func(obs a2a.Observer) (*a2a.Result, error) {
+			return h.RespondStream(ctx, h.userID(p.Requester), resp, obs)
+		}
+	}
+	res, stopped, err := h.resume(ctx, channel, thread, p.Agent, p.Requester, stream, func() (*a2a.Result, error) {
+		return h.Respond(ctx, h.userID(p.Requester), resp)
 	})
 	if err != nil {
 		h.Log.Error("approval response failed", "agent", p.Agent, "error", err)
@@ -345,6 +361,10 @@ func (h *Handler) decide(ctx context.Context, channel, messageTS, thread string,
 	// the agent the thread belongs to.
 	if res.ContextID != "" && !p.Handoff {
 		h.remember(channel+"/"+thread, p.Agent, res.ContextID)
+	}
+	if stopped != "" {
+		h.reply(ctx, channel, thread, stoppedNote(stopped), "")
+		return
 	}
 	h.present(ctx, channel, thread, p.Agent, p.Requester, res, p.Handoff)
 }

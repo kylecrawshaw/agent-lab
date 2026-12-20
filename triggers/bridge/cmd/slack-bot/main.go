@@ -33,7 +33,10 @@ import (
 	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/slackbot"
 )
 
-type slackAPI struct{ api *slack.Client }
+type slackAPI struct {
+	api  *slack.Client
+	team string // the workspace, for streaming messages in channels
+}
 
 func (s slackAPI) Reply(ctx context.Context, channel, threadTS, text, as string) error {
 	opts := []slack.MsgOption{slack.MsgOptionText(text, false), slack.MsgOptionTS(threadTS)}
@@ -114,6 +117,35 @@ func (s slackAPI) ThreadTurn(ctx context.Context, channel, threadTS string) (sla
 	return *newest, true, nil
 }
 
+func (s slackAPI) StartStream(ctx context.Context, channel, threadTS, recipient string, chunks []slack.StreamChunk) (string, error) {
+	opts := []slack.MsgOption{slack.MsgOptionTS(threadTS), slack.MsgOptionChunks(chunks...)}
+	// Outside a DM Slack needs to know who the stream is for.
+	if !strings.HasPrefix(channel, "D") && recipient != "" {
+		opts = append(opts, slack.MsgOptionRecipientUserID(recipient), slack.MsgOptionRecipientTeamID(s.team))
+	}
+	_, ts, err := s.api.StartStreamContext(ctx, channel, opts...)
+	return ts, err
+}
+
+func (s slackAPI) AppendStream(ctx context.Context, channel, ts string, chunks []slack.StreamChunk) error {
+	_, _, err := s.api.AppendStreamContext(ctx, channel, ts, slack.MsgOptionChunks(chunks...))
+	return err
+}
+
+func (s slackAPI) StopStream(ctx context.Context, channel, ts string, chunks []slack.StreamChunk) error {
+	var opts []slack.MsgOption
+	if len(chunks) > 0 {
+		opts = append(opts, slack.MsgOptionChunks(chunks...))
+	}
+	_, _, err := s.api.StopStreamContext(ctx, channel, ts, opts...)
+	return err
+}
+
+func (s slackAPI) DeleteMessage(ctx context.Context, channel, ts string) error {
+	_, _, err := s.api.DeleteMessageContext(ctx, channel, ts)
+	return err
+}
+
 func (s slackAPI) SetTitle(ctx context.Context, channel, threadTS, title string) error {
 	return s.api.SetAssistantThreadsTitleContext(ctx, slack.AssistantThreadsSetTitleParameters{
 		ChannelID: channel, ThreadTS: threadTS, Title: title,
@@ -162,10 +194,12 @@ func main() {
 		log.Error("slack auth test", "error", err)
 		os.Exit(1)
 	}
-	client := &a2a.Client{GatewayURL: cfg.GatewayURL, HTTP: &http.Client{Timeout: 15 * time.Minute}}
+	// Unary calls get a timeout; streams follow the run for as long as it
+	// lasts, and pick it up again if the connection drops.
+	client := &a2a.Client{GatewayURL: cfg.GatewayURL, HTTP: &http.Client{Timeout: 15 * time.Minute}, StreamHTTP: &http.Client{}}
 	h := &slackbot.Handler{
 		Config:    cfg,
-		Slack:     slackAPI{api: api},
+		Slack:     slackAPI{api: api, team: auth.TeamID},
 		BotUserID: auth.UserID,
 		Log:       log,
 		Send: func(ctx context.Context, userID string, req a2a.Request) (*a2a.Result, error) {
@@ -188,6 +222,28 @@ func main() {
 			ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 			defer cancel()
 			return c.Answer(ctx, req)
+		},
+		Stream: func(ctx context.Context, userID string, req a2a.Request, obs a2a.Observer) (*a2a.Result, error) {
+			c := *client
+			c.UserID = userID
+			return c.Stream(ctx, req, obs)
+		},
+		RespondStream: func(ctx context.Context, userID string, req a2a.Response, obs a2a.Observer) (*a2a.Result, error) {
+			c := *client
+			c.UserID = userID
+			return c.RespondStream(ctx, req, obs)
+		},
+		AnswerStream: func(ctx context.Context, userID string, req a2a.Answer, obs a2a.Observer) (*a2a.Result, error) {
+			c := *client
+			c.UserID = userID
+			return c.AnswerStream(ctx, req, obs)
+		},
+		Cancel: func(ctx context.Context, userID, namespace, agent, taskID string) (*a2a.Result, error) {
+			c := *client
+			c.UserID = userID
+			ctx, cancel := context.WithTimeout(ctx, time.Minute)
+			defer cancel()
+			return c.Cancel(ctx, namespace, agent, taskID)
 		},
 		Task: func(ctx context.Context, userID, namespace, agent, taskID string) (*a2a.Result, error) {
 			c := *client
@@ -236,6 +292,10 @@ func main() {
 				if in, ok := toInbound(outer.InnerEvent.Data, auth.UserID); ok {
 					go h.Handle(ctx, in)
 				}
+				// Slack's own stop control on an agent thread.
+				if stop, ok := toStop(outer.InnerEvent.Data); ok {
+					go h.Stop(ctx, stop.Channel, stop.ThreadTimestamp, stop.User)
+				}
 			}
 		}
 	}()
@@ -244,6 +304,17 @@ func main() {
 		log.Error("socket mode", "error", err)
 		os.Exit(1)
 	}
+}
+
+// toStop reads Slack's agent_session_stopped event.
+func toStop(data any) (slackevents.AgentSessionStoppedEvent, bool) {
+	switch ev := data.(type) {
+	case *slackevents.AgentSessionStoppedEvent:
+		return *ev, ev.Channel != "" && ev.ThreadTimestamp != ""
+	case slackevents.AgentSessionStoppedEvent:
+		return ev, ev.Channel != "" && ev.ThreadTimestamp != ""
+	}
+	return slackevents.AgentSessionStoppedEvent{}, false
 }
 
 // stateValues flattens the input blocks' state to block ID -> values: typed
@@ -300,7 +371,8 @@ func toInbound(data any, botUserID string) (slackbot.Inbound, bool) {
 
 // buttons are the action IDs the handler acts on; other interactions (a
 // radio button picked before Submit, say) need nothing.
-var buttons = map[string]bool{slackbot.ActionApprove: true, slackbot.ActionReject: true, slackbot.ActionAnswer: true}
+var buttons = map[string]bool{slackbot.ActionApprove: true, slackbot.ActionReject: true, slackbot.ActionAnswer: true,
+	slackbot.ActionStop: true, slackbot.ActionRetry: true}
 
 // toAction picks a known button out of a block_actions payload.
 func toAction(cb slack.InteractionCallback) (slackbot.Action, bool) {

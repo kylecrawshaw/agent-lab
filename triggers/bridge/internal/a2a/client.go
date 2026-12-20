@@ -41,6 +41,9 @@ type Client struct {
 	GatewayURL string
 	UserID     string
 	HTTP       *http.Client
+	// StreamHTTP is used for streaming calls, which last as long as the run;
+	// give it no overall timeout. Nil uses http.DefaultClient.
+	StreamHTTP *http.Client
 }
 
 // Request describes one agent invocation.
@@ -59,6 +62,8 @@ type Request struct {
 	// HITL activates the kagent HITL extension, so a run that pauses for a
 	// tool approval returns the pending calls in Result.Approval.
 	HITL bool
+	// Parts are sent after the text part, for example files.
+	Parts a2a.ContentParts
 }
 
 // PendingTool is one tool call that waits for a human decision. Which tools
@@ -173,8 +178,16 @@ type rpcRequest struct {
 }
 
 type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
+func (e *rpcError) err(agent string) error {
+	if len(e.Data) > 0 && string(e.Data) != "null" {
+		return fmt.Errorf("a2a %s: rpc error %d: %s (%s)", agent, e.Code, e.Message, strings.TrimSpace(string(e.Data)))
+	}
+	return fmt.Errorf("a2a %s: rpc error %d: %s", agent, e.Code, e.Message)
 }
 
 type rpcResponse struct {
@@ -195,12 +208,21 @@ func (c *Client) Send(ctx context.Context, r Request) (*Result, error) {
 	}
 	msg.Metadata = r.Metadata
 	msg.ContextID = r.ContextID
+	msg.Parts = append(msg.Parts, r.Parts...)
 	return c.post(ctx, r.Namespace, r.Agent, msg, r.Wait, r.HITL)
 }
 
 // Respond answers a task that paused for tool approval and waits for the run
 // to finish or pause again.
 func (c *Client) Respond(ctx context.Context, r Response) (*Result, error) {
+	msg, err := responseMessage(r)
+	if err != nil {
+		return nil, err
+	}
+	return c.post(ctx, r.Namespace, r.Agent, msg, true, true)
+}
+
+func responseMessage(r Response) (*a2a.Message, error) {
 	if r.TaskID == "" || len(r.Decisions) == 0 {
 		return nil, fmt.Errorf("a2a %s: a response needs a task id and at least one decision", r.Agent)
 	}
@@ -225,13 +247,30 @@ func (c *Client) Respond(ctx context.Context, r Response) (*Result, error) {
 		"type":      hitlToolApprovalResponse,
 		"approvals": r.Decisions,
 	}
-	return c.post(ctx, r.Namespace, r.Agent, msg, true, true)
+	return msg, nil
 }
 
 // Answer sends the answers to an ask_user pause on the same task and Session
 // and waits for the run to finish or pause again. The caller checks the
 // answers against the question first: kagent refuses an incomplete response.
 func (c *Client) Answer(ctx context.Context, r Answer) (*Result, error) {
+	msg, err := answerMessage(r)
+	if err != nil {
+		return nil, err
+	}
+	return c.post(ctx, r.Namespace, r.Agent, msg, true, true)
+}
+
+// AnswerStream is Answer, followed live.
+func (c *Client) AnswerStream(ctx context.Context, r Answer, observe Observer) (*Result, error) {
+	msg, err := answerMessage(r)
+	if err != nil {
+		return nil, err
+	}
+	return c.streamMessage(ctx, r.Namespace, r.Agent, msg, true, observe)
+}
+
+func answerMessage(r Answer) (*a2a.Message, error) {
 	if r.TaskID == "" || r.RequestID == "" || len(r.Answers) == 0 {
 		return nil, fmt.Errorf("a2a %s: an answer needs a task id, a request id and at least one answer", r.Agent)
 	}
@@ -260,7 +299,7 @@ func (c *Client) Answer(ctx context.Context, r Answer) (*Result, error) {
 		"id":      r.RequestID,
 		"answers": answers,
 	}
-	return c.post(ctx, r.Namespace, r.Agent, msg, true, true)
+	return msg, nil
 }
 
 // Task reads a task's current state from its Agent. A task that waits for
@@ -334,7 +373,7 @@ func (c *Client) call(ctx context.Context, namespace, agent, method, id string, 
 		return nil, fmt.Errorf("a2a %s: decode response: %w", agent, err)
 	}
 	if out.Error != nil {
-		return nil, fmt.Errorf("a2a %s: rpc error %d: %s", agent, out.Error.Code, out.Error.Message)
+		return nil, out.Error.err(agent)
 	}
 	if len(out.Result) == 0 || string(out.Result) == "null" {
 		return nil, fmt.Errorf("a2a %s: empty result", agent)

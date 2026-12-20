@@ -45,6 +45,7 @@ settings:
       - message.im
       - message.channels
       - message.groups
+      - agent_session_stopped  # Slack's own stop control on an agent thread
   interactivity:
     is_enabled: true   # Approve and Reject buttons on tool approvals (Socket Mode, no URL)
   org_deploy_enabled: false

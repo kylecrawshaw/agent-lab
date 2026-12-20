@@ -57,6 +57,14 @@ type Slack interface {
 	// ThreadTurn finds the newest Turn tag in a thread. ok is false when the
 	// thread has none.
 	ThreadTurn(ctx context.Context, channel, threadTS string) (turn Turn, ok bool, err error)
+	// StartStream starts a streaming message in a thread with the given
+	// chunks and returns its ts; AppendStream adds chunks and StopStream ends
+	// it. recipient is the user the run is for (Slack needs it in channels).
+	StartStream(ctx context.Context, channel, threadTS, recipient string, chunks []slack.StreamChunk) (string, error)
+	AppendStream(ctx context.Context, channel, ts string, chunks []slack.StreamChunk) error
+	StopStream(ctx context.Context, channel, ts string, chunks []slack.StreamChunk) error
+	// DeleteMessage removes a message the bot posted.
+	DeleteMessage(ctx context.Context, channel, ts string) error
 }
 
 // Turn is the metadata on each answer the bot posts: which agent answered
@@ -92,6 +100,13 @@ type Handler struct {
 	Respond Responder
 	// Answer answers an ask_user pause. Nil leaves questions to the kagent UI.
 	Answer Answerer
+	// Stream, RespondStream and AnswerStream follow a run live (tool steps,
+	// a Stop button). Each one that is nil falls back to the call above it.
+	Stream        Streamer
+	RespondStream ResponseStreamer
+	AnswerStream  AnswerStreamer
+	// Cancel stops a run. Nil turns the Stop controls off.
+	Cancel Canceler
 	// Task lets the bot show approval buttons for a Session that the agent it
 	// asked started on another Agent. Nil leaves those to the agent's reply.
 	Task      TaskReader
@@ -110,6 +125,8 @@ type Handler struct {
 	// questions holds the single free-text question each thread waits on, so
 	// a typed reply can answer it. A restart forgets them; the form still works.
 	questions map[string]pendingQuestion
+	// active is the run each thread is working on, by channel/thread.
+	active map[string]*activeTurn
 	// noTurn remembers threads that had no Turn tag, so an unrelated channel
 	// thread is looked up at most once in a while.
 	noTurn map[string]time.Time
@@ -157,12 +174,48 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 	if h.typedAnswer(ctx, in, key, text) {
 		return
 	}
-	agent, text := h.route(in.Channel, text, known)
+	if isStop(text) && h.busy(key) {
+		h.Stop(ctx, in.Channel, root, in.User)
+		return
+	}
+	h.process(ctx, in, text, known)
+}
+
+// busy reports whether a run is going in the thread.
+func (h *Handler) busy(key string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, ok := h.active[key]
+	return ok
+}
+
+// process routes one message and runs it, or queues it behind the run the
+// thread is already working on. Queued messages run in order afterwards.
+func (h *Handler) process(ctx context.Context, in Inbound, raw string, known *thread) {
+	root := in.ThreadTS
+	if root == "" {
+		root = in.TS
+	}
+	key := in.Channel + "/" + root
+	agent, text := h.route(in.Channel, raw, known)
 	if text == "" || strings.EqualFold(text, "help") {
 		h.reply(ctx, in.Channel, root, h.help(), "")
 		return
 	}
+	if !h.begin(key, agent, in.User, &in, raw) {
+		h.react(ctx, in, "hourglass_flowing_sand", true)
+		return
+	}
+	h.turn(ctx, in, root, agent, text, known)
+	for _, q := range h.end(key) {
+		h.react(ctx, q.in, "hourglass_flowing_sand", false)
+		h.process(ctx, q.in, q.text, h.thread(key))
+	}
+}
 
+// turn sends one message to its agent and posts what comes back.
+func (h *Handler) turn(ctx context.Context, in Inbound, root, agent, text string, known *thread) {
+	key := in.Channel + "/" + root
 	h.react(ctx, in, "eyes", true)
 	req := a2a.Request{
 		Text:      text,
@@ -189,16 +242,31 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 	done := h.working(ctx, in.Channel, root, req.Agent)
 	defer done()
 
-	res, err := h.Send(ctx, h.userID(in.User), req)
+	var (
+		res     *a2a.Result
+		stopped string
+		err     error
+	)
+	if h.Stream != nil {
+		res, stopped, err = h.follow(ctx, in.Channel, root, agent, in.User, func(obs a2a.Observer) (*a2a.Result, error) {
+			return h.Stream(ctx, h.userID(in.User), req, obs)
+		})
+	} else {
+		res, err = h.Send(ctx, h.userID(in.User), req)
+	}
 	h.react(ctx, in, "eyes", false)
 	if err != nil {
 		h.Log.Error("agent call failed", "agent", agent, "error", err)
 		h.react(ctx, in, "x", true)
-		h.reply(ctx, in.Channel, root, fmt.Sprintf(":warning: I couldn't reach `%s`: %s", agent, err), "")
+		h.postError(ctx, in.Channel, root, fmt.Sprintf(":warning: I couldn't reach `%s`: %s", agent, err), retryValue{Agent: agent, Text: text, User: in.User, TS: in.TS})
 		return
 	}
 	if res.ContextID != "" {
 		h.remember(key, agent, res.ContextID)
+	}
+	if stopped != "" {
+		h.reply(ctx, in.Channel, root, stoppedNote(stopped), "")
+		return
 	}
 	h.react(ctx, in, "white_check_mark", true)
 	h.present(ctx, in.Channel, root, agent, in.User, res, false)

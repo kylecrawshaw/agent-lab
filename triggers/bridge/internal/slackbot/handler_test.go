@@ -40,6 +40,8 @@ type fakeSlack struct {
 	loading    [][]string
 	turns      map[string]Turn // Turn tags by channel/thread, as Slack metadata
 	lookups    int
+	streams    []string
+	deleted    []string
 }
 
 func (f *fakeSlack) Reply(_ context.Context, channel, threadTS, text, as string) error {
@@ -66,6 +68,44 @@ func (f *fakeSlack) ThreadTurn(_ context.Context, channel, threadTS string) (Tur
 	f.lookups++
 	t, ok := f.turns[channel+"/"+threadTS]
 	return t, ok, nil
+}
+
+func (f *fakeSlack) StartStream(_ context.Context, channel, threadTS, recipient string, chunks []slack.StreamChunk) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.streams = append(f.streams, "start "+channel+"/"+threadTS+" for "+recipient+chunkText(chunks))
+	return "s.1", nil
+}
+
+func (f *fakeSlack) AppendStream(_ context.Context, channel, ts string, chunks []slack.StreamChunk) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.streams = append(f.streams, "append "+ts+chunkText(chunks))
+	return nil
+}
+
+func (f *fakeSlack) StopStream(_ context.Context, channel, ts string, chunks []slack.StreamChunk) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.streams = append(f.streams, "stop "+ts+chunkText(chunks))
+	return nil
+}
+
+func (f *fakeSlack) DeleteMessage(_ context.Context, channel, ts string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted = append(f.deleted, channel+"/"+ts)
+	return nil
+}
+
+func chunkText(chunks []slack.StreamChunk) string {
+	out := ""
+	for _, c := range chunks {
+		if t, ok := c.(slack.TaskUpdateChunk); ok {
+			out += " [" + t.Title + ":" + string(t.Status) + "]"
+		}
+	}
+	return out
 }
 
 func (f *fakeSlack) SetTitle(_ context.Context, channel, threadTS, title string) error {
@@ -113,6 +153,9 @@ type fakeKagent struct {
 	// paused is the last task that came back input-required, served by
 	// GetTask until a decision or answer continues it.
 	paused *a2atypes.Task
+	// stream, when set, serves requests instead (streaming and cancel).
+	stream a2asrv.RequestHandler
+	url    string
 }
 
 // GetTask serves the handed-off task.
@@ -193,10 +236,15 @@ func setup(t *testing.T) (*Handler, *fakeSlack, *fakeKagent) {
 		fk.mu.Lock()
 		fk.paths = append(fk.paths, r.URL.Path)
 		fk.users = append(fk.users, r.Header.Get("X-User-Id"))
+		var handler a2asrv.RequestHandler = fk
+		if fk.stream != nil {
+			handler = fk.stream
+		}
 		fk.mu.Unlock()
-		a2asrv.NewJSONRPCHandler(fk).ServeHTTP(w, r)
+		a2asrv.NewJSONRPCHandler(handler).ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
+	fk.url = srv.URL
 	fs := &fakeSlack{}
 	h := &Handler{
 		Config:    cfg,
