@@ -1,6 +1,9 @@
 # The fictional company the internal agents work for: its handbook (Markdown)
 # served over MCP by company-kb. Replace handbook/ with your own pages, or
 # point the company-kb RemoteMCPServer at your real knowledge base.
+# Pages with `groups:` front matter are shown only to callers in one of those
+# groups (per-person identity, docs/identity.md). With LAB_IDENTITY unset no
+# caller has groups, so those pages are hidden from everyone.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -12,6 +15,8 @@ configMapGenerator:
     files:
       - handbook/benefits.md
       - handbook/brand-guidelines.md
+      - handbook/budget-fy27.md
+      - handbook/compensation-bands.md
       - handbook/expense-policy.md
       - handbook/it-helpdesk.md
       - handbook/onboarding.md

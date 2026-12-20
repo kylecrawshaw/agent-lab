@@ -1,0 +1,7 @@
+# agents/company with its per-person identity component (identity/README.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../agents/company
+components:
+  - ../../../agents/company/identity

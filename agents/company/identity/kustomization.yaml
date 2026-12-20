@@ -1,0 +1,32 @@
+# The per-person identity changes to agents/company (LAB_IDENTITY,
+# docs/identity.md): kagent passes the caller's bearer token on to
+# company-kb, which answers as that person.
+#
+# A kustomize Component, not an overlay: an overlay cannot sit inside the base
+# it patches. identity/agents/company renders agents/company with it, and the
+# Tiltfile applies that instead of agents/company when LAB_IDENTITY is set.
+#
+# - tokenPassthrough: the Go runtime copies the A2A request's Authorization
+#   header onto each call to company-kb. A run without a token gets no
+#   handbook tools (make ask, webhook runs); hack/invoke.sh sends one with
+#   INVOKE_AS=alice.
+# - kagent.dev/discovery: disabled: the controller's own tool discovery has no
+#   person's token and company-kb would refuse it.
+#
+# Every agent that binds company-kb runs on the kagent-default harness; the
+# Claude and Codex harnesses reject tokenPassthrough.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: RemoteMCPServer
+      name: company-kb
+    patch: |-
+      apiVersion: api.kagent.dev/v1alpha3
+      kind: RemoteMCPServer
+      metadata:
+        name: company-kb
+        labels:
+          kagent.dev/discovery: disabled
+      spec:
+        tokenPassthrough: true

@@ -15,7 +15,7 @@ Set it in `.env`:
 | Value | What runs |
 |---|---|
 | empty (default) | the lab as before; nothing below is deployed |
-| `demo` | Keycloak with realm `acme` and two people, `alice` and `bob` |
+| `demo` | Keycloak with realm `acme` and two people, `alice` and `bob`; the access broker; Slack sign-in; company-kb answering as the person |
 | `locked` | reserved for the later step that makes kagent itself check tokens |
 
 With it set, Tilt shows an `identity` group:
@@ -24,6 +24,12 @@ With it set, Tilt shows an `identity` group:
 |---|---|---|
 | `keycloak` | Keycloak in dev mode (`platform/keycloak`), realm `acme` imported from `realm.json` | <http://localhost:8094> |
 | `keycloak-seed` | `hack/keycloak.sh`: users, groups, redirect URIs and client secrets | |
+| `access-broker` | sign-in pages people open from Slack, and the token API the Slack bot calls (`platform/access-broker`) | <http://localhost:8093/healthz> |
+| `try-identity` | `hack/demo-identity.sh` (manual): Alice and Bob ask the same question | |
+
+It also changes three existing resources: `company-kb` checks tokens,
+`company-agents` passes the caller's token on to company-kb, and `slack-bot`
+asks people to sign in (see [The demo](#the-demo-alice-and-bob)).
 
 With it empty, `tilt up` prints `identity: off` and deploys the same resources
 as before, and `hack/secrets.sh` removes the Secrets it generated for
@@ -107,6 +113,84 @@ Keycloak port-forward and prints an access token. Alice's says
 `"groups": ["people-ops"]`, Bob's `["finance"]`, and both have
 `"iss": "http://localhost:8094/realms/acme"` and an `aud` with `kagent`,
 `company-kb` and `access-broker`.
+
+## The demo: Alice and Bob
+
+Alice and Bob ask the same question and get different answers, because
+company-kb answers each of them as themselves.
+
+**What happens to a request.**
+
+1. The caller sends kagent a request with the person's Keycloak access token
+   (`Authorization: Bearer ...`) and `X-User-Id: <their email>`. In Slack the
+   bot gets the token from the access broker after the person signs in;
+   `hack/invoke.sh` gets it with `INVOKE_AS=alice`.
+2. kagent passes the same `Authorization` header on to company-kb on every
+   handbook tool call (`tokenPassthrough` on the `company-kb`
+   RemoteMCPServer, added by the `agents/company/identity` component).
+3. company-kb checks the token (signature against Keycloak's keys, issuer,
+   audience `company-kb`, expiry; flags added by the `company/identity`
+   component) and filters the handbook by the token's `groups`. A page whose
+   front matter says `groups: [people-ops]` is listed, found and readable only
+   for people in that group; for everyone else it does not exist.
+
+Two sample pages are restricted: `company/handbook/compensation-bands.md`
+(`people-ops`, Alice) and `company/handbook/budget-fy27.md` (`finance`, Bob).
+With `LAB_IDENTITY` unset no caller has groups, so both pages are hidden from
+everyone.
+
+**Try it without Slack.**
+
+```bash
+make demo-identity        # or: tilt trigger try-identity
+```
+
+`hack/demo-identity.sh` asks the People Ops agent `What is the salary band
+for a Senior Engineer?` three times: as Alice, as Bob, and with no token. It
+prints the three answers and fails unless Alice's cites
+`compensation-bands.md`, Bob's has no band figures, and the run without a
+token called no handbook tool. Ask your own questions the same way:
+
+```bash
+INVOKE_AS=alice hack/invoke.sh people-ops "What is the salary band for a Senior Engineer?"
+INVOKE_AS=bob hack/invoke.sh finance-ops "What is the FY27 engineering budget?"
+```
+
+**Try it in Slack.** Each person asks `people: what is the salary band for a
+Senior Engineer?`. The first time, the bot shows them an only-you Sign in
+button; they sign in as `alice` or `bob` with `LAB_USER_PASSWORD`, and the
+answer follows without retyping. Alice gets the band with a citation; Bob is
+told the handbook does not cover it. See
+[triggers/slack/README.md](../triggers/slack/README.md) for the Slack side.
+To see who company-kb answered:
+
+```bash
+kubectl --context agent-lab -n company logs deploy/company-kb | jq -r '[.sub, .tool] | @tsv' | tail
+```
+
+**What loses the handbook.** A run that reaches kagent without a token gets
+no company-kb tools at all in this mode: kagent does not call company-kb
+without the caller's token, and the tools are missing from that run. That
+covers `make ask` and `make invoke` without `INVOKE_AS`, webhook and
+Kubernetes Event runs from the trigger bridge, and the kagent UI. The Tilt
+`try-company` and `ask-concierge` buttons ask as Alice in this mode. The
+eight agents that bind company-kb all run on the `kagent-default` harness,
+the only one that supports token passthrough.
+
+**What is not checked yet.** In this step kagent still runs in its `insecure`
+mode: it believes whatever `X-User-Id` a caller sends and does not look at the
+token. Only company-kb checks it. Anyone who can reach the kagent API can
+still act as anyone in kagent itself (Sessions, approvals, the UI); what they
+cannot do without a person's token is read that person's restricted handbook
+pages. Locking kagent's front door is the next step. See
+[security.md](security.md#per-person-identity).
+
+**Where the configuration lives.** The changes are two kustomize components,
+next to what they change: `company/identity` (company-kb's token check) and
+`agents/company/identity` (token passthrough). The roots in
+[`identity/`](../identity/README.md) render each base with its component, and
+the Tiltfile applies those roots instead of `company/` and `agents/company`
+when `LAB_IDENTITY` is set.
 
 ## One issuer for the browser and the cluster
 

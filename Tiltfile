@@ -24,6 +24,7 @@
 #                bob, when LAB_IDENTITY is set in .env (docs/identity.md)
 #   access-broker   sign-in pages and the token API the Slack bot calls
 #                (platform/access-broker), with LAB_IDENTITY
+#   try-identity alice and bob ask the same question (hack/demo-identity.sh)
 #   flaky-api    a crash-looping demo workload (start it by hand)
 #   try-*        buttons that send a prompt, a webhook or an alert
 
@@ -224,13 +225,15 @@ custom_build(
     disable_push=True,
     skips_local_docker=True,
 )
-company_yaml = kustomize('company')
+# With LAB_IDENTITY, company-kb checks each caller's Keycloak token and shows
+# pages by group (identity/company adds the company/identity component).
+company_yaml = identity_ports(kustomize('identity/company')) if IDENTITY else kustomize('company')
 k8s_yaml(company_yaml)
 k8s_resource(
     'company-kb',
     objects=objects_of(company_yaml, skip_kinds=('Deployment', 'Service')),
     port_forwards=['%s:8080' % KB_PORT],
-    resource_deps=['cluster'],
+    resource_deps=['cluster'] + (['keycloak'] if IDENTITY else []),
     links=[link('http://localhost:%s/healthz' % KB_PORT, 'company-kb (MCP at /mcp)')],
     labels=['company'],
 )
@@ -269,7 +272,9 @@ def with_connector_subagents(rendered):
             }} for e in extra if e.get('template')]
     return encode_yaml_stream(objs)
 
-company_agents_yaml = with_connector_subagents(kustomize('agents/company'))
+# With LAB_IDENTITY, kagent passes the caller's token on to company-kb
+# (identity/agents/company adds the agents/company/identity component).
+company_agents_yaml = with_connector_subagents(kustomize('identity/agents/company' if IDENTITY else 'agents/company'))
 k8s_yaml(company_agents_yaml)
 k8s_resource(
     new_name='company-agents',
@@ -448,18 +453,34 @@ local_resource(
     labels=['demo'],
 )
 
+# With LAB_IDENTITY, a run without a token gets no handbook tools, so the
+# company buttons ask as alice (hack/token.sh).
+INVOKE_AS = 'INVOKE_AS=alice ' if IDENTITY else ''
+
 local_resource(
     'try-company',
-    cmd='hack/invoke.sh concierge "I just joined. How many PTO days do I get, and what is the hotel cap for a trip to New York?"',
+    cmd=INVOKE_AS + 'hack/invoke.sh concierge "I just joined. How many PTO days do I get, and what is the hotel cap for a trip to New York?"',
     auto_init=False,
     trigger_mode=TRIGGER_MODE_MANUAL,
-    resource_deps=['agents-ready', 'kagent-api'],
+    resource_deps=['agents-ready', 'kagent-api'] + (['keycloak-seed'] if IDENTITY else []),
     labels=['demo'],
 )
 
+if IDENTITY:
+    # Alice (people-ops) and Bob (finance) ask People Ops the same question;
+    # fails unless only Alice gets the restricted page. No Slack needed.
+    local_resource(
+        'try-identity',
+        cmd='hack/demo-identity.sh',
+        auto_init=False,
+        trigger_mode=TRIGGER_MODE_MANUAL,
+        resource_deps=['agents-ready', 'kagent-api', 'keycloak-seed'],
+        labels=['identity'],
+    )
+
 cmd_button(
     'ask-concierge',
-    argv=['sh', '-c', 'hack/invoke.sh concierge "$PROMPT"'],
+    argv=['sh', '-c', INVOKE_AS + 'hack/invoke.sh concierge "$PROMPT"'],
     location=location.RESOURCE,
     resource='company-agents',
     text='Ask the concierge',

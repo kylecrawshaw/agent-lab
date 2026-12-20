@@ -79,6 +79,10 @@ slack-app: ## Create the Slack app with the Slack CLI (interactive); run again t
 secrets: ## Copy Slack and connector keys from .env into Kubernetes Secrets
 	hack/secrets.sh
 
+.PHONY: demo-identity
+demo-identity: ## Alice and Bob ask the same question and get different answers (LAB_IDENTITY)
+	hack/demo-identity.sh
+
 .PHONY: token
 token: ## Print a lab access token (LAB_IDENTITY), e.g. make token USER=alice
 	hack/token.sh "$(USER)"
@@ -121,5 +125,7 @@ test: ## Go tests, shellcheck, the skills digest check, and kustomize renders (w
 	kubectl kustomize platform/keycloak >/dev/null
 	kubectl kustomize platform/access-broker/deploy >/dev/null
 	kubectl kustomize agents/company >/dev/null
+	kubectl kustomize identity/company >/dev/null
+	kubectl kustomize identity/agents/company >/dev/null
 	for c in agents/connectors/*/; do kubectl kustomize "$$c" >/dev/null || exit 1; done
 	@echo ok

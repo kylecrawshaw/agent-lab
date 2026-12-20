@@ -255,3 +255,106 @@ STUB
   [ "$status" -eq 1 ]
   [[ "$output" == *"LAB_IDENTITY must be empty, demo or locked"* ]]
 }
+
+# A curl that plays Keycloak (token requests) and kagent (A2A requests). The
+# A2A answer depends on the X-User-Id header, which invoke.sh sends on stdin.
+# BOB_TEXT overrides what bob is told.
+stub_lab_curl() {
+  cat >"${TMP}/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+dir="$(dirname "$0")/.."
+echo "$*" >>"${dir}/curl.calls"
+if [[ "$*" == *"openid-connect/token"* ]]; then
+  cat >/dev/null
+  user="$(sed -E 's/.*username=([a-z]+).*/\1/' <<<"$*")"
+  group=finance; [[ "${user}" == alice ]] && group=people-ops
+  payload="$(printf '{"email":"%s@example.com","groups":["%s"]}' "${user}" "${group}" | base64 | tr -d '=\n' | tr '/+' '_-')"
+  printf '{"access_token":"hdr.%s.sig-%s"}\n' "${payload}" "${user}"
+  exit 0
+fi
+headers="$(cat)"
+printf '%s\n--\n' "${headers}" >>"${dir}/curl.headers"
+case "${headers}" in
+  *"X-User-Id: alice@example.com"*) text='Senior Engineer (E3): $171,500 to $214,500. Source: compensation-bands.md' ;;
+  *"X-User-Id: bob@example.com"*) text="${BOB_TEXT:-The handbook pages I can read do not list salary bands. Ask People Ops.}" ;;
+  *) text='I could not reach the handbook, so I cannot answer from policy.' ;;
+esac
+jq -n --arg t "${text}" '{jsonrpc: "2.0", id: "1", result: {task: {id: "t1", contextId: "c1",
+  status: {state: "TASK_STATE_COMPLETED"}, artifacts: [{parts: [{text: $t}]}]}}}'
+STUB
+  chmod +x "${TMP}/bin/curl"
+}
+
+@test "invoke.sh INVOKE_AS sends the person's token and email on stdin" {
+  identity_env
+  stub_lab_curl
+  PATH="${TMP}/bin:${PATH}" INVOKE_AS=alice run "${TMP}/hack/invoke.sh" people-ops "hi"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"compensation-bands.md"* ]]
+  grep -qx 'X-User-Id: alice@example.com' "${TMP}/curl.headers"
+  grep -qx 'Authorization: Bearer hdr\..*\.sig-alice' "${TMP}/curl.headers"
+  ! grep -q 'sig-alice' "${TMP}/curl.calls"
+}
+
+@test "invoke.sh without a token sends only the shared X-User-Id" {
+  stub_lab_curl
+  PATH="${TMP}/bin:${PATH}" run env -u INVOKE_AS -u KAGENT_BEARER "${TMP}/hack/invoke.sh" hello "hi"
+  [ "$status" -eq 0 ]
+  [ "$(sed '/^--$/d' "${TMP}/curl.headers")" = "X-User-Id: admin@kagent.dev" ]
+}
+
+@test "demo-identity.sh refuses to run when LAB_IDENTITY is unset" {
+  stub_lab_curl
+  PATH="${TMP}/bin:${PATH}" run env -u LAB_IDENTITY "${TMP}/hack/demo-identity.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"LAB_IDENTITY is not set"* ]]
+  [ ! -e "${TMP}/curl.calls" ]
+}
+
+@test "demo-identity.sh passes when only alice sees the band" {
+  identity_env
+  stub_lab_curl
+  PATH="${TMP}/bin:${PATH}" run "${TMP}/hack/demo-identity.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"same question, different answers"* ]]
+  [ "$(grep -c '^X-User-Id:' "${TMP}/curl.headers")" -eq 3 ]
+  grep -qx 'X-User-Id: admin@kagent.dev' "${TMP}/curl.headers"
+}
+
+@test "demo-identity.sh fails when bob sees the band" {
+  identity_env
+  stub_lab_curl
+  PATH="${TMP}/bin:${PATH}" BOB_TEXT='The band is $171,500 to $214,500.' run "${TMP}/hack/demo-identity.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL"*"bob's answer has no band figures"* ]]
+}
+
+# The rendered RemoteMCPServer or Deployment named $2 of kind $3 from the
+# kustomization $1, one YAML document.
+rendered() {
+  kubectl kustomize "${BATS_TEST_DIRNAME}/../../$1" |
+    awk -v kind="kind: $3" -v name="  name: $2" '
+      /^---$/ { if (k && n) print doc; doc = ""; k = n = 0; next }
+      { doc = doc $0 "\n" }
+      $0 == kind { k = 1 }
+      $0 == name { n = 1 }
+      END { if (k && n) print doc }'
+}
+
+@test "identity/agents/company turns on token passthrough for company-kb only" {
+  command -v kubectl >/dev/null || skip "needs kubectl"
+  doc="$(rendered identity/agents/company company-kb RemoteMCPServer)"
+  [[ "$doc" == *"tokenPassthrough: true"* ]]
+  [[ "$doc" == *"kagent.dev/discovery: disabled"* ]]
+  [ "$(kubectl kustomize "${BATS_TEST_DIRNAME}/../../identity/agents/company" | grep -c 'tokenPassthrough: true')" -eq 1 ]
+  ! kubectl kustomize "${BATS_TEST_DIRNAME}/../../agents/company" | grep -q 'tokenPassthrough'
+}
+
+@test "identity/company gives company-kb the issuer, JWKS URL and audience" {
+  command -v kubectl >/dev/null || skip "needs kubectl"
+  doc="$(rendered identity/company company-kb Deployment)"
+  [[ "$doc" == *"--oidc-issuer=http://localhost:8094/realms/acme"* ]]
+  [[ "$doc" == *"--oidc-jwks-url=http://keycloak.keycloak.svc.cluster.local:8080/realms/acme/protocol/openid-connect/certs"* ]]
+  [[ "$doc" == *"--oidc-audience=company-kb"* ]]
+  ! kubectl kustomize "${BATS_TEST_DIRNAME}/../../company" | grep -q -- '--oidc-'
+}

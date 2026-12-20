@@ -3,9 +3,10 @@
 The company agents need something company-shaped to work on. This folder is
 that something: a small handbook and an MCP server that serves it.
 
-- [`handbook/`](handbook): ten Markdown pages (PTO, parental leave, benefits,
-  expenses, travel, IT help, security, brand guidelines, product overview,
-  onboarding). All of it is made up; replace it with your own pages to try the
+- [`handbook/`](handbook): twelve Markdown pages (PTO, parental leave,
+  benefits, expenses, travel, IT help, security, brand guidelines, product
+  overview, onboarding, and two restricted to a group: compensation bands and
+  the FY27 budget). All of it is made up; replace it with your own pages to try the
   agents on real policy text. Tilt turns the folder into a ConfigMap, so saving
   a page rolls the server.
 - [`mcp-kb/`](mcp-kb): `company-kb`, a Go MCP server (streamable HTTP,
