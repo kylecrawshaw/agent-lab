@@ -3,6 +3,10 @@ updates:
   - package-ecosystem: gomod
     directory: /triggers/bridge
     schedule: {interval: weekly}
+    # k8s.io/api, apimachinery and client-go only build at the same minor.
+    groups:
+      k8s:
+        patterns: ["k8s.io/*"]
   - package-ecosystem: gomod
     directory: /company/mcp-kb
     schedule: {interval: weekly}
@@ -15,6 +19,10 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly}
+    # Every github/codeql-action step must run the same version.
+    groups:
+      codeql-action:
+        patterns: ["github/codeql-action*"]
   # Docker base images in the three Dockerfiles. Dependabot only reads
   # Dockerfiles, not the image: fields in Kubernetes manifests.
   - package-ecosystem: docker
