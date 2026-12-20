@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -22,12 +23,18 @@ type fakeBroker struct {
 	bodies   []map[string]string
 	signedIn map[string]bool // slackUser -> has a sign-in
 	status   int             // when set, every call answers with it
+	// Step 3: requests as "METHOD path", Linear connections by slackUser
+	// (the connect date), and vendors still to be claimed by slackUser.
+	requests  []string
+	connected map[string]string
+	missing   map[string][]string
 }
 
 func (f *fakeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.auth = append(f.auth, r.Header.Get("Authorization"))
+	f.requests = append(f.requests, r.Method+" "+r.URL.EscapedPath())
 	var body map[string]string
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	f.bodies = append(f.bodies, body)
@@ -59,6 +66,47 @@ func (f *fakeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"url":"http://localhost:8093/signin/start?state=abc","expiresAt":"2026-12-20T12:10:00Z"}`))
 	case "/v1/signout":
+		w.WriteHeader(http.StatusNoContent)
+	case "/v1/connect-links":
+		switch {
+		case !f.signedIn[body["slackUser"]]:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_signed_in","reason":"none"}`))
+		case body["vendor"] != "linear":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"unknown_vendor"}`))
+		default:
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"url":"http://localhost:8093/connect/linear/start?state=def","expiresAt":"2026-12-20T12:10:00Z"}`))
+		}
+	case "/v1/users/T1/UALICE/missing/claim", "/v1/users/T1/UBOB/missing/claim":
+		user := strings.Split(r.URL.Path, "/")[4]
+		if _, err := time.Parse(time.RFC3339, body["since"]); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"bad_since"}`))
+			return
+		}
+		vendors := f.missing[user]
+		delete(f.missing, user)
+		if vendors == nil {
+			vendors = []string{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"vendors": vendors})
+	case "/v1/users/T1/UALICE/connections", "/v1/users/T1/UBOB/connections":
+		user := strings.Split(r.URL.Path, "/")[4]
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		at, ok := f.connected[user]
+		_, _ = fmt.Fprintf(w, `{"signedIn":%t,"email":"alice@example.com","vendors":[{"vendor":"linear","name":"Linear","connected":%t,"connectedAt":%q,"scopes":["read"]}]}`,
+			f.signedIn[user], ok, at)
+	case "/v1/users/T1/UALICE/connections/linear":
+		if r.Method != http.MethodDelete {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		delete(f.connected, "UALICE")
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.WriteHeader(http.StatusNotFound)
@@ -158,5 +206,81 @@ func TestTokenNeverPrinted(t *testing.T) {
 		if strings.Contains(s, "secret") {
 			t.Errorf("access token printed: %s", s)
 		}
+	}
+}
+
+func TestConnectLink(t *testing.T) {
+	c, fb := setup(t)
+	ctx := context.Background()
+	link, err := c.ConnectLink(ctx, "T1", "UALICE", "linear", "r2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link.URL != "http://localhost:8093/connect/linear/start?state=def" || link.ExpiresAt.IsZero() {
+		t.Errorf("link = %+v", link)
+	}
+	want := map[string]string{"slackTeam": "T1", "slackUser": "UALICE", "vendor": "linear", "ref": "r2"}
+	if fmt.Sprint(fb.bodies[0]) != fmt.Sprint(want) || fb.requests[0] != "POST /v1/connect-links" || fb.auth[0] != "Bearer bot-secret" {
+		t.Errorf("request = %s %v %q, want %v", fb.requests[0], fb.bodies[0], fb.auth[0], want)
+	}
+	if _, err := c.ConnectLink(ctx, "T1", "UBOB", "linear", ""); err == nil {
+		t.Error("want an error for a person who is not signed in")
+	} else if _, ok := IsNotSignedIn(err); !ok {
+		t.Errorf("error = %v, want ErrNotSignedIn", err)
+	}
+	if _, err := c.ConnectLink(ctx, "T1", "UALICE", "jira", ""); !errors.Is(err, ErrUnknownVendor) {
+		t.Errorf("error = %v, want ErrUnknownVendor", err)
+	}
+}
+
+func TestClaimMissing(t *testing.T) {
+	c, fb := setup(t)
+	fb.missing = map[string][]string{"UALICE": {"linear"}}
+	ctx := context.Background()
+	since := time.Date(2026, 12, 20, 7, 30, 0, 0, time.FixedZone("ET", -5*3600))
+	got, err := c.ClaimMissing(ctx, "T1", "UALICE", since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "linear" {
+		t.Errorf("vendors = %v, want [linear]", got)
+	}
+	if fb.requests[0] != "POST /v1/users/T1/UALICE/missing/claim" || fb.bodies[0]["since"] != "2026-12-20T12:30:00Z" {
+		t.Errorf("request = %s %v, want the time in UTC RFC 3339", fb.requests[0], fb.bodies[0])
+	}
+	// Claimed: the next call returns an empty list, not an error.
+	got, err = c.ClaimMissing(ctx, "T1", "UALICE", since)
+	if err != nil || len(got) != 0 {
+		t.Errorf("second claim = %v, %v; want nothing", got, err)
+	}
+}
+
+func TestConnections(t *testing.T) {
+	c, fb := setup(t)
+	fb.connected = map[string]string{"UALICE": "2026-12-19T15:04:05Z"}
+	ctx := context.Background()
+	conns, err := c.Connections(ctx, "T1", "UALICE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Connections{SignedIn: true, Email: "alice@example.com", Vendors: []Connection{{
+		Vendor: "linear", Name: "Linear", Connected: true, ConnectedAt: time.Date(2026, 12, 19, 15, 4, 5, 0, time.UTC), Scopes: []string{"read"},
+	}}}
+	if fmt.Sprintf("%+v", conns) != fmt.Sprintf("%+v", want) {
+		t.Errorf("connections = %+v, want %+v", conns, want)
+	}
+	if fb.requests[0] != "GET /v1/users/T1/UALICE/connections" {
+		t.Errorf("request = %s", fb.requests[0])
+	}
+	// Someone the broker has not signed in reads as not signed in.
+	conns, err = c.Connections(ctx, "T1", "UBOB")
+	if err != nil || conns.SignedIn {
+		t.Errorf("Bob = %+v, %v", conns, err)
+	}
+}
+
+func TestUserPathEscapesSegments(t *testing.T) {
+	if got := userPath("T1", "U/../x", "connections"); got != "/v1/users/T1/U%2F..%2Fx/connections" {
+		t.Errorf("userPath = %q", got)
 	}
 }

@@ -161,6 +161,9 @@ type Handler struct {
 	questions map[string]pendingQuestion
 	// active is the run each thread is working on, by channel/thread.
 	active map[string]*activeTurn
+	// personRuns are the runs (turns and resumed runs) of each person in
+	// flight, by Slack user, for the Connect offer (startPersonRun).
+	personRuns map[string]map[*personRun]bool
 	// noTurn remembers threads (by session key) that had no Turn tag, so an
 	// unrelated channel thread is looked up at most once in a while.
 	noTurn map[string]noTurn
@@ -264,6 +267,9 @@ func (h *Handler) process(ctx context.Context, in Inbound, raw string, known *th
 // turn sends one message to its agent and posts what comes back.
 func (h *Handler) turn(ctx context.Context, in Inbound, root, agent, text string, known *thread) {
 	key := h.sessionKey(in.Channel, root, in.User)
+	started := h.now()
+	finish := h.startPersonRun(in.User)
+	defer finish()
 	h.react(ctx, in, "eyes", true)
 	req := a2a.Request{
 		Text:      h.joinPreface(ctx, in, root, known) + text,
@@ -329,6 +335,8 @@ func (h *Handler) turn(ctx context.Context, in Inbound, root, agent, text string
 	}
 	h.react(ctx, in, "white_check_mark", true)
 	h.present(ctx, in.Channel, root, agent, in.User, res, false)
+	// Step 3: offer Connect for any vendor the run needed but did not have.
+	h.offerConnect(ctx, in, root, agent, text, started, finish)
 }
 
 // route picks the agent: an existing thread keeps its agent, then an

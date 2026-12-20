@@ -49,6 +49,9 @@ type Action struct {
 	Values map[string][]string
 	// TriggerID lets the click open a modal.
 	TriggerID string
+	// ResponseURL replaces the clicked message when it is only-you
+	// (see EphemeralReplacer).
+	ResponseURL string
 }
 
 // pending is what the buttons carry. Slack returns it verbatim on a click, so
@@ -315,6 +318,9 @@ func (h *Handler) HandleAction(ctx context.Context, a Action) {
 	case ActionRetry:
 		h.retry(ctx, a)
 		return
+	case ActionRerun:
+		h.rerun(ctx, a)
+		return
 	}
 	var p pending
 	if json.Unmarshal([]byte(a.Value), &p) != nil || p.TaskID == "" || len(p.ToolIDs) == 0 {
@@ -523,6 +529,9 @@ func (h *Handler) decide(ctx context.Context, channel, messageTS, thread string,
 		Decisions: decisions,
 		Metadata:  map[string]any{"trigger": "slack", "slackChannel": channel, "slackUser": by},
 	}
+	started := h.now()
+	finish := h.startPersonRun(p.Requester)
+	defer finish()
 	var stream func(a2a.Observer) (*a2a.Result, error)
 	if h.RespondStream != nil {
 		stream = func(obs a2a.Observer) (*a2a.Result, error) {
@@ -555,6 +564,8 @@ func (h *Handler) decide(ctx context.Context, channel, messageTS, thread string,
 		return
 	}
 	h.present(ctx, channel, thread, p.Agent, p.Requester, res, p.Handoff)
+	// Step 3: offer Connect for any vendor the resumed run needed but did not have.
+	h.offerResumedConnect(ctx, channel, thread, p.Requester, started, finish)
 }
 
 // waiter holds the timers of one pending approval.

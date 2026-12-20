@@ -152,16 +152,24 @@ func signInBlocks(reason, url string, held bool) (string, []slack.Block) {
 
 // IdentityEvent handles an event from the access broker. On signed_in it
 // asks the broker whether the person really is signed in, then answers
-// every message they sent while they were not, in order, each once.
+// every message they sent while they were not, in order, each once. On
+// vendor_connected it offers Run again (see vendorConnected).
 func (h *Handler) IdentityEvent(ctx context.Context, ev IdentityEvent) {
 	if h.now == nil {
 		h.now = time.Now
 	}
-	if h.Identity == nil || ev.Type != EventSignedIn || ev.SlackUser == "" {
+	if h.Identity == nil || ev.SlackUser == "" {
 		return
 	}
 	if team := h.Config.Identity.Team; team != "" && ev.SlackTeam != "" && ev.SlackTeam != team {
 		h.Log.Warn("identity event for another Slack workspace", "team", ev.SlackTeam)
+		return
+	}
+	if ev.Type == EventVendorConnected {
+		h.vendorConnected(ctx, ev)
+		return
+	}
+	if ev.Type != EventSignedIn {
 		return
 	}
 	// The event is a hint, not proof.

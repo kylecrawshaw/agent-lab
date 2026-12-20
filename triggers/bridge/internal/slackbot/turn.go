@@ -211,9 +211,16 @@ func (h *Handler) retry(ctx context.Context, a Action) {
 	_ = h.Slack.UpdateMessage(ctx, a.Channel, a.MessageTS, note, []slack.Block{
 		slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, note, false, false), nil, nil),
 	})
+	h.runAgain(ctx, a.Channel, thread, rv)
+}
+
+// runAgain sends rv's text again to the agent it went to, in the same thread
+// and Session, for Retry and Run again. Each run gets a message ID of its own,
+// the /retry-N suffix: kagent 1.1.0 returns the earlier task for a repeated
+// messageId in a Session, which would show the earlier answer again.
+func (h *Handler) runAgain(ctx context.Context, channel, thread string, rv retryValue) {
 	rv.N++
-	// A new message id, or kagent would treat it as the one already seen.
-	in := Inbound{Channel: a.Channel, User: rv.User, Text: rv.Text, TS: fmt.Sprintf("%s/retry-%d", rv.TS, rv.N), ThreadTS: thread}
+	in := Inbound{Channel: channel, User: rv.User, Text: rv.Text, TS: fmt.Sprintf("%s/retry-%d", rv.TS, rv.N), ThreadTS: thread}
 	if !h.gate(ctx, in, thread, heldRecord{Text: rv.Text, Kind: heldRetry, Agent: rv.Agent}, rv) {
 		return
 	}
