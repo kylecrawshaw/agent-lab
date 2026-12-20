@@ -1,0 +1,17 @@
+# Who may open a connection to the kagent controller, the kagent UI and
+# company-kb (LAB_IDENTITY=locked, docs/security.md#network-policy).
+#
+# Applied by Tilt only in locked mode, on a cluster created with a CNI that
+# enforces NetworkPolicy (hack/cluster-up.sh LAB_CNI, checked by
+# hack/netpol-check.sh). Only networking.k8s.io/v1 NetworkPolicy, no Calico or
+# Cilium resources, so the same files work on minikube, EKS and GKE.
+#
+# Each policy selects its pods and lists the callers it lets in; everything
+# else, including any port not named, is refused. Egress is not restricted
+# here: Agent Substrate's egress policy already limits where agents go.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - controller.yaml
+  - ui.yaml
+  - company-kb.yaml

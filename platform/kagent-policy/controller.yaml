@@ -1,0 +1,135 @@
+# NetworkPolicy kagent-controller-ingress: who may reach the kagent controller.
+#
+# The controller serves the same API, with the same authentication, on two
+# ports: plaintext 8083 and, since kagent 1.1.0, TLS on 8444 (the chart always
+# starts it). A port not named below is closed to everyone, so this policy
+# covers 8444 even though no rule opens it.
+#
+# Pod labels are the kagent 1.1.0 chart's selector labels for release
+# `kagent` (helm/kagent/templates/_helpers.tpl, kagent.controller.selectorLabels
+# and kagent.ui.selectorLabels). A release with another name or a nameOverride
+# needs these changed.
+#
+# Callers, one rule each:
+#   1. kagent-ui        nginx proxies /api/, /a2a/ and /mcp to the controller
+#                       (kagent_backend in the chart's nginx.conf).
+#   2. oauth2-proxy     the /agents/ upstream that carries the A2A JSON-RPC
+#                       calls of the Slack bot and hack/invoke.sh (PR 2b).
+#   3. trigger-bridge,  call the controller directly with the trigger-bridge
+#      slack-bot        ServiceAccount token (PR 2a) for webhook- and
+#                       Event-started runs and their follow-ups.
+#   4. the controller   the chart's `kagent` RemoteMCPServer points at the
+#      itself           controller's own /mcp, so tool discovery is the
+#                       controller calling its own Service.
+#   5. agent runtimes   TaskStore, memory and bootstrap callbacks. A runtime
+#                       never connects to the controller directly: the
+#                       Substrate egress gateway in ate-system opens the
+#                       connection and injects the Actor JWT (kagent 1.1.0
+#                       docs/architecture/process-configuration.md, "Gateway
+#                       trust"). See the note on that rule.
+#
+# Not callers, so not listed:
+#   - kubectl port-forward (Tilt's kagent-ui and kagent-api, make sessions)
+#     enters the pod's network namespace through the kubelet and is not
+#     subject to NetworkPolicy. Anyone with kubectl access to the cluster can
+#     still reach both ports that way (docs/security.md).
+#   - Probes. The kubelet's startup and readiness probes (/health on 8083)
+#     come from the node itself, which Cilium and Calico let through to local
+#     pods without a rule.
+#   - Metrics. The controller's metrics listener (8443) is off in the lab
+#     (controller.metrics.enabled is false in the chart and the lab does not
+#     set it) and nothing scrapes it. If you turn it on, add a rule for the
+#     scraper, for example Alloy:
+#       - from:
+#           - namespaceSelector:
+#               matchLabels:
+#                 kubernetes.io/metadata.name: observability
+#             podSelector:
+#               matchLabels:
+#                 app.kubernetes.io/name: alloy
+#         ports:
+#           - port: 8443
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kagent-controller-ingress
+  namespace: kagent
+  labels:
+    app.kubernetes.io/part-of: agent-lab
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kagent
+      app.kubernetes.io/instance: kagent
+      app.kubernetes.io/component: controller
+  policyTypes: [Ingress]
+  ingress:
+    # 1. The kagent UI (its nginx), plaintext only.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/instance: kagent
+              app.kubernetes.io/component: ui
+      ports:
+        - port: 8083
+          protocol: TCP
+    # 2. kagent-oauth2-proxy (the chart's oauth2-proxy subchart, release
+    #    kagent): its second upstream, http://kagent-controller:8083/agents/.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: oauth2-proxy
+              app.kubernetes.io/instance: kagent
+      ports:
+        - port: 8083
+          protocol: TCP
+    # 3. trigger-bridge and slack-bot, in kagent-triggers.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kagent-triggers
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [trigger-bridge, slack-bot]
+      ports:
+        - port: 8083
+          protocol: TCP
+    # 4. The controller calling its own /mcp (tool discovery for the `kagent`
+    #    RemoteMCPServer).
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/instance: kagent
+              app.kubernetes.io/component: controller
+      ports:
+        - port: 8083
+          protocol: TCP
+    # 5. RUNTIME-CALLBACKS: agent runtimes, through the Substrate egress
+    #    gateway. Keep this `from` the same as the one in company-kb.yaml
+    #    (test/hack/netpol.bats checks it).
+    #
+    #    Chosen from kagent 1.1.0's source and docs, not yet from a cluster
+    #    (spike S4): runtimes reach the controller through the egress gateway
+    #    in ate-system. The rule admits the whole ate-system namespace (the
+    #    Substrate control plane) because the gateway's pod labels are not
+    #    named in kagent's docs. To narrow it once a flow log shows the
+    #    gateway pods, add a podSelector under the namespaceSelector. If the
+    #    flow log shows the node as the source instead (a gateway on the host
+    #    network), replace the namespaceSelector with an ipBlock for the node,
+    #    for example `- ipBlock: {cidr: 192.168.49.2/32}` on minikube's docker
+    #    driver (`minikube -p agent-lab ip`).
+    #
+    #    Runtimes use the plaintext URL until
+    #    config.runtimeDefaults.controlPlaneUrl is set to the https one, so
+    #    8444 stays closed. Add `- port: 8444` here if you make that move.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ate-system
+      ports:
+        - port: 8083
+          protocol: TCP

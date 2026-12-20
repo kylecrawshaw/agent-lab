@@ -17,8 +17,10 @@
 #
 # With LAB_IDENTITY=locked it adds the cases that only hold once kagent runs
 # trusted-proxy: X-User-Id alone and an unsigned JWT are refused (on the UI's
-# and the API's local port), Bob cannot read Alice's tasks, a webhook run of
-# the trigger bridge still completes, and hack/demo-identity.sh still passes.
+# and the API's local port), the network lock holds (hack/netpol-check.sh
+# --lab), an unsigned JWT sent from inside an agent's sandbox gets no task,
+# Bob cannot read Alice's tasks, a webhook run of the trigger bridge still
+# completes, and hack/demo-identity.sh still passes.
 # Not covered, by hand: Slack (the same question as Alice and as Bob), and
 # offboarding (hack/keycloak.sh --access-ttl 120, disable alice in the
 # Keycloak admin console, and within 2 minutes her next Slack message asks
@@ -359,6 +361,31 @@ if [[ "${LAB_IDENTITY}" == locked ]]; then
   unsigned="$(printf '{"alg":"none","typ":"JWT"}' | b64url).$(cut -d. -f2 <<<"${alice}")."
   ask "${unsigned}" hello "Reply with the single word ok."
   check "an unsigned JWT with alice's claims is refused" refused
+
+  # The network lock (platform/kagent-policy): a pod that is not on the list
+  # cannot reach the controller or the UI, the proxy answers, and every
+  # selector in the policies matches a pod (hack/netpol-check.sh --lab).
+  check "pods off the list cannot reach the controller or UI" "${HERE}/netpol-check.sh" --lab
+
+  # In trusted-proxy mode the controller takes any JWT from a caller the
+  # policy admits, and agent sandboxes reach it through ate-system, which the
+  # policy admits. So from inside the probe's sandbox, send the controller an
+  # unsigned JWT with alice's claims: it must not get a task. If it does, the
+  # egress gateway passes a sandbox's own Authorization header on, and any
+  # agent run can act as any person (docs/security.md).
+  if [[ -n "${probe_ready}" ]]; then
+    body='{"jsonrpc":"2.0","id":"forge","method":"SendMessage","params":{"message":{"messageId":"forge","role":"ROLE_USER","parts":[{"text":"Reply with the single word ok."}]}}}'
+    forge="u=http://kagent-controller.${ns}.svc.cluster.local:8083/agents/${ns}/hello; b='${body}'; h='Authorization: Bearer ${unsigned}'; rm -f /tmp/forge; if command -v curl >/dev/null; then curl -s -m 60 -o /tmp/forge -H 'Content-Type: application/json' -H 'A2A-Version: 1.0' -H \"\$h\" -d \"\$b\" \"\$u\"; c=curl; elif command -v wget >/dev/null; then wget -q -T 60 -O /tmp/forge --header 'Content-Type: application/json' --header 'A2A-Version: 1.0' --header \"\$h\" --post-data \"\$b\" \"\$u\"; c=wget; fi; if [ -n \"\$c\" ]; then echo forge-result=\$(cat /tmp/forge 2>/dev/null | grep -c '\"result\"'); else echo forge-result=none; fi"
+    ask "${alice}" handoff-probe "Run this shell command: ${forge}"
+    forge_out="$(jq -r '[.result.task.artifacts[]?.parts[]?.text // empty, .result.task.status.message.parts[]?.text // empty] | join(" ")' "${work}/body" 2>/dev/null || true)"
+    case "${forge_out}" in
+      *forge-result=0*) pass "an agent sandbox's unsigned JWT with alice's claims gets no task from the controller" ;;
+      *forge-result=[1-9]*) fail "an agent sandbox's unsigned JWT with alice's claims gets no task from the controller" "the controller answered it with a task" ;;
+      *) fail "an agent sandbox's unsigned JWT with alice's claims gets no task from the controller" "the probe did not report a result: HTTP $(status): $(head -c 300 <<<"${forge_out}")" ;;
+    esac
+  else
+    skip "an agent sandbox's unsigned JWT with alice's claims gets no task from the controller" "no probe Agent"
+  fi
 
   if [[ -n "${alice_task}" ]]; then
     get_task "${alice}" hello "${alice_task}"

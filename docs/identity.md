@@ -432,6 +432,45 @@ afterwards.
 - In-cluster JWKS:
   `kubectl --context agent-lab -n keycloak run curl --rm -it --image=curlimages/curl -- -s http://keycloak.keycloak.svc.cluster.local:8080/realms/acme/protocol/openid-connect/certs`.
 
+## Moving from demo to locked
+
+`LAB_IDENTITY=locked` adds a NetworkPolicy around the kagent controller, the
+UI and company-kb (`platform/kagent-policy`, the `kagent-policy` resource in
+Tilt; [security.md](security.md#network-policy-lab_identitylocked) lists who
+may connect). A policy only works on a cluster whose CNI enforces it, and a
+CNI is chosen when the cluster is created. So moving a demo lab to locked
+recreates the cluster:
+
+```bash
+sed -i 's/^LAB_IDENTITY=.*/LAB_IDENTITY=locked/' .env
+make nuke && make up        # new cluster with --cni cilium
+```
+
+`hack/cluster-up.sh` adds `--cni cilium` in locked mode; set `LAB_CNI=calico`
+in `.env` for Calico. If a locked lab finds a cluster that is already running,
+it runs `hack/netpol-check.sh` (a throwaway namespace, a deny-all policy and a
+probe pod) and stops with the `make nuke && make up` advice when the probe
+still gets through. A cluster that you created with `LAB_CNI=cilium make up`
+before switching passes the check and is kept.
+
+What the recreation loses, as any `make nuke` does:
+
+- **Sessions.** Every kagent Session and its history. Slack threads that
+  carried on a demo-mode conversation start a new one, with one line saying so.
+- **Keycloak.** Its database. `keycloak-seed` creates alice and bob again from
+  `.env`, with new client secrets, so everyone signs in again from Slack.
+- **Generated Secrets.** The broker's keys (`STATE_KEY`, `VAULT_KEY`,
+  `BROKER_BOT_TOKEN`) are generated anew, so the broker's stored sign-ins, and
+  from step 3 the vendor connections, are gone: people sign in and connect
+  again.
+
+Check the lock afterwards:
+
+```bash
+hack/netpol-check.sh --lab   # a stray pod cannot reach the controller or UI; the proxy answers;
+                             # every policy selector matches a pod (make smoke-auth runs this too)
+```
+
 ## Version
 
 `platform/keycloak/keycloak.yaml` pins `quay.io/keycloak/keycloak:26.2.5` by

@@ -306,6 +306,11 @@ make stop        # stop minikube, keep its state
 make nuke        # delete the minikube profile
 ```
 
+Moving a lab to `LAB_IDENTITY=locked` needs a cluster whose CNI enforces
+NetworkPolicy, so it is the one identity step that recreates the cluster:
+`make nuke && make up` starts minikube with `--cni cilium` (`LAB_CNI=calico`
+for Calico). See [docs/identity.md](docs/identity.md#moving-from-demo-to-locked).
+
 ### Upgrading from kagent 1.0.2
 
 The lab now pins kagent 1.1.0 and Agent Substrate 1.1.0, and crosses a kagent

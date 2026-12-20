@@ -54,6 +54,21 @@ tagged yet, so everything below is unreleased.
   `make smoke-auth` (`hack/smoke-auth.sh`) checks what the proxy lets
   through, including paths through the proxy's own sign-in pages
   (`/login/../agents/...`). See `docs/identity.md`.
+- Locked mode network lock (`LAB_IDENTITY=locked`): standard
+  `networking.k8s.io/v1` NetworkPolicies in `platform/kagent-policy` (Tilt
+  resource `kagent-policy`) let only the kagent UI, `kagent-oauth2-proxy`,
+  trigger-bridge, the Slack bot, the controller itself and agent runtimes
+  (through the Substrate egress gateway in `ate-system`) reach the kagent
+  controller on 8083; its TLS port 8444 is closed. The UI accepts only the
+  proxy, and company-kb only agent runtimes. `hack/cluster-up.sh` starts
+  minikube with `--cni cilium` in locked mode (`LAB_CNI=calico` for Calico),
+  and the new `hack/netpol-check.sh` stops a locked lab on a running cluster
+  whose CNI does not enforce NetworkPolicy (`make nuke && make up` recreates
+  it); `hack/netpol-check.sh --lab`, which `make smoke-auth` runs in locked
+  mode, checks the lab's own policies and that each of their selectors
+  matches a pod. `make smoke-auth` also checks that an unsigned token sent
+  from inside an agent's sandbox gets nothing from the controller. The same
+  policies work on EKS and GKE; see `docs/security.md`.
 
 ### Changed
 - GitHub Actions are pinned to commit SHAs.

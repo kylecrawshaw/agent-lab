@@ -15,6 +15,7 @@ LAB_USER_PASSWORD=pw
 ENV
   stub_curl
   stub_kubectl
+  stub_netpol_check
 }
 
 teardown() {
@@ -106,6 +107,9 @@ case "${method}" in
     ;;
   *)
     answer="answer for ${caller}"
+    # The probe running the sandbox's forged-JWT request: STUB_FORGE_RESULT
+    # tasks came back (default 0).
+    [[ "${text}" != *"forge-result="* ]] || answer="forge-result=${STUB_FORGE_RESULT:-0}"
     if [[ "${text}" == *"salary band"* ]]; then
       answer="The handbook pages I can read do not list salary bands."
       [[ "${caller}" == "${STUB_BAND_READER:-alice}" ]] && answer='Senior Engineer: $171,500 to $214,500. Source: compensation-bands.md'
@@ -141,6 +145,16 @@ case " $* " in
 esac
 STUB
   chmod +x "${TMP}/bin/kubectl"
+}
+
+# hack/netpol-check.sh records its arguments and exits STUB_NETPOL (default 0).
+stub_netpol_check() {
+  cat >"${TMP}/hack/netpol-check.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"$(dirname "$0")/../netpol-check.calls"
+exit "${STUB_NETPOL:-0}"
+STUB
+  chmod +x "${TMP}/hack/netpol-check.sh"
 }
 
 smoke() {
@@ -261,10 +275,36 @@ locked_env() {
   [[ "$output" == *"ok"*"bob cannot read alice's hand-off"* ]]
   [[ "$output" == *"ok"*"a trigger-bridge webhook run (ask) still completes"* ]]
   [[ "$output" == *"ok"*"alice and bob still get different answers"* ]]
+  [[ "$output" == *"ok"*"pods off the list cannot reach the controller or UI"* ]]
+  [ "$(cat "${TMP}/netpol-check.calls")" = "--lab" ]
+  [[ "$output" == *"ok"*"an agent sandbox's unsigned JWT with alice's claims gets no task from the controller"* ]]
+  grep -q '/agents/kagent/handoff-probe$' "${TMP}/curl.urls"
   # Locked mode sends no X-User-Id beside a token.
   # (Each request's headers end with a "--" line.)
   [ "$(awk '/^--$/ { if (a && u) n++; a = u = 0; next } /^Authorization:/ { a = 1 } /^X-User-Id:/ { u = 1 } END { print n + 0 }' "${TMP}/curl.headers")" -eq 0 ]
   grep -q '^X-User-Id: alice@example.com$' "${TMP}/curl.headers"  # the X-User-Id-alone cases
+}
+
+@test "smoke-auth.sh does not run the network check in demo mode" {
+  smoke SMOKE_QUICK=1
+  [ "$status" -eq 0 ]
+  [ ! -e "${TMP}/netpol-check.calls" ]
+  [[ "$output" != *"agent sandbox"* ]]
+}
+
+@test "smoke-auth.sh in locked mode fails when the network lock does not hold or a sandbox's JWT gets a task" {
+  locked_env
+  smoke SMOKE_QUICK=1 STUB_NETPOL=1 STUB_FORGE_RESULT=1
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL"*"pods off the list cannot reach the controller or UI"* ]]
+  [[ "$output" == *"FAIL"*"an agent sandbox's unsigned JWT with alice's claims gets no task from the controller (the controller answered it with a task)"* ]]
+}
+
+@test "smoke-auth.sh in locked mode fails when the probe does not report the sandbox's result" {
+  locked_env
+  smoke SMOKE_QUICK=1 STUB_FORGE_RESULT=none
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL"*"gets no task from the controller (the probe did not report a result"* ]]
 }
 
 @test "smoke-auth.sh in locked mode fails when bob can read alice's task" {

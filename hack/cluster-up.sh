@@ -27,9 +27,31 @@ if ((mk_major < 1 || (mk_major == 1 && mk_minor < 39))); then
   die "minikube ${mk_version:-unknown} is too old for Kubernetes ${K8S_VERSION}; install 1.39 or newer (brew upgrade minikube), then run: minikube delete -p ${MINIKUBE_PROFILE}"
 fi
 
+# LAB_IDENTITY=locked adds a NetworkPolicy around the kagent controller
+# (platform/kagent-policy), which only a CNI that enforces NetworkPolicy
+# applies; minikube's default does not. LAB_CNI picks it: cilium (default) or
+# calico. Setting LAB_CNI yourself uses it in any mode, for example to try a
+# CNI with Agent Substrate before moving to locked.
+identity_on || true  # stops on a misspelt LAB_IDENTITY
+cni="${LAB_CNI:-}"
+if [[ -z "${cni}" && "${LAB_IDENTITY}" == locked ]]; then
+  cni=cilium
+fi
+case "${cni}" in
+  "" | cilium | calico) ;;
+  *) die "LAB_CNI must be cilium or calico (got '${cni}'): the lock needs a CNI that enforces NetworkPolicy" ;;
+esac
+
 status="$(minikube status -p "${MINIKUBE_PROFILE}" --format '{{.APIServer}}' 2>/dev/null || true)"
 if [[ "${status}" == *Running* ]]; then
   log "minikube profile '${MINIKUBE_PROFILE}' is already running"
+  if [[ "${LAB_IDENTITY}" == locked ]]; then
+    # A cluster made before the switch to locked runs the default CNI. Check
+    # enforcement instead of trusting how the cluster was started.
+    log "LAB_IDENTITY=locked: checking that the cluster enforces NetworkPolicy"
+    "$(dirname "$0")/netpol-check.sh" ||
+      die "LAB_IDENTITY=locked needs a cluster whose CNI enforces NetworkPolicy, and this one does not (or the check could not run). Run: make nuke && make up (this deletes the cluster and its state: Sessions, Keycloak users and generated Secrets; see docs/identity.md, Moving from demo to locked)"
+  fi
 else
   log "starting minikube profile '${MINIKUBE_PROFILE}' (Kubernetes ${K8S_VERSION}, ${MINIKUBE_CPUS} CPUs, ${MINIKUBE_MEMORY})"
   args=(
@@ -45,6 +67,10 @@ else
     # --max-parallel-image-pulls (they are kubelet config fields only), so the
     # kubelet exits and kubeadm init fails with "connection refused" on :8443.
   )
+  if [[ -n "${cni}" ]]; then
+    log "CNI ${cni} (enforces NetworkPolicy)"
+    args+=(--cni "${cni}")
+  fi
   # MINIKUBE_START_ARGS adds flags, for example "--gpus all" or "--driver=qemu".
   read -r -a extra <<<"${MINIKUBE_START_ARGS:-}"
   minikube start "${args[@]}" ${extra[@]+"${extra[@]}"}
