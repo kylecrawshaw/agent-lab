@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](docs/releasing.md#versioning-policy). No version has been
+tagged yet, so everything below is unreleased.
+
+## [Unreleased]
+
+### Added
+- Open-collaboration files: `LICENSE` (Apache-2.0), `SECURITY.md`,
+  `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`.
+- Issue forms, pull request template, `CODEOWNERS`, Dependabot configuration.
+- `security` workflow (CodeQL, `govulncheck`, dependency review).
+- `make skills-check` and a CI job that fails when the skills digest is stale.
+- Tests for the Slack bot's approval policy and wait store.
+- `docs/`: architecture, troubleshooting, maintainer notes, first issues,
+  releasing, security posture.
+- Release workflow for `v*` tags, `GOVERNANCE.md`, `MAINTAINERS.md`,
+  `SUPPORT.md`, `.editorconfig`, `.gitattributes`, `.pre-commit-config.yaml`,
+  a devcontainer.
+
+### Changed
+- GitHub Actions are pinned to commit SHAs.
+- CI discovers Go modules from `go.mod` files instead of a hard-coded list.
+- `lint.yml` and `test.yml` renamed to `lint.yaml` and `test.yaml`.
+- README: architecture diagram and troubleshooting moved to `docs/`.
+
+[Unreleased]: https://github.com/kylecrawshaw/agent-lab/commits/main

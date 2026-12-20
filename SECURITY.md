@@ -3,8 +3,8 @@
 agent-lab is a **lab**: a local playground for running AI agents on minikube.
 It is not production-hardened and has no supported releases. Several parts
 are deliberately open for convenience (for example, the trigger bridge's
-webhook endpoints have no authentication; see the
-[README](README.md#what-does-not-run-on-minikube)). Do not expose it to an
+webhook endpoints have no authentication; see
+[docs/security.md](docs/security.md)). Do not expose it to an
 untrusted network or point it at production credentials.
 
 ## Reporting a vulnerability
