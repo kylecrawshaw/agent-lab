@@ -69,5 +69,8 @@ jobs:
             echo "kubectl kustomize $d"
             kubectl kustomize "$d" >/dev/null
           done
-      - name: Render the locked-mode NetworkPolicy
-        run: kubectl kustomize platform/kagent-policy >/dev/null
+      - name: Render the locked-mode NetworkPolicy and the per-person Linear connector
+        run: |
+          set -e
+          kubectl kustomize platform/kagent-policy >/dev/null
+          kubectl kustomize identity/agents/connectors/linear >/dev/null

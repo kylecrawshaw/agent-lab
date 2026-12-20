@@ -11,6 +11,13 @@
 #     uses none and contains no band figures either.
 # Exits non-zero if any of the three does not hold. Needs LAB_IDENTITY, the
 # kagent-api and keycloak port-forwards (tilt up), and keycloak-seed done.
+#
+# With LINEAR_PER_USER in .env it also asks project-coordinator about Linear
+# as both people. Connect Linear for Bob first and not for Alice (Slack's
+# Connect Linear button, or hack/broker.sh connect-link <Bob's Slack user ID>):
+#   - Bob's answer quotes issue identifiers from his Linear;
+#   - Alice is told her Linear account isn't connected, and sees no issues.
+# DEMO_LINEAR=0 skips that part.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
@@ -63,6 +70,7 @@ check() { # check <description> <command...>
 }
 has() { grep -qE "$2" <<<"$1"; }
 lacks() { ! grep -qE "$2" <<<"$1"; }
+says() { grep -qiE "$2" <<<"$1"; }
 answered() { [[ -n "$1" && "$1" != "error "* ]]; }
 
 for person in alice bob; do
@@ -99,6 +107,36 @@ if [[ "${LAB_IDENTITY}" != locked ]]; then
   check "the run without a token still answered" answered "${anon}"
   check "the answer without a token has no band figures" lacks "${anon}" "${band_re}"
   check "the run without a token called no handbook tool" lacks "${anon_raw}" "${tools_re}"
+fi
+
+# Linear as the person (LINEAR_PER_USER): the broker calls Linear with each
+# caller's own Linear token, so the same question gets Bob's issues and tells
+# Alice to connect.
+if [[ -n "${LINEAR_PER_USER:-}" && "${DEMO_LINEAR:-1}" != 0 ]]; then
+  agent="${DEMO_LINEAR_AGENT:-project-coordinator}"
+  question="${DEMO_LINEAR_QUESTION:-List up to five recent Linear issues I can see, with their identifiers.}"
+  # An issue identifier such as ENG-123, and the gateway's answer for a
+  # person who has not connected Linear.
+  issue_re='(^|[^A-Za-z0-9])[A-Z][A-Z0-9]{1,9}-[0-9]+'
+  not_connected_re="(isn.t|is not|not) connected"
+
+  log "Linear: asking ${agent} as alice (not connected) and bob (connected): ${question}"
+  alice_linear_raw="$(ask alice)"
+  alice_linear="$(answer "${alice_linear_raw}")"
+  bob_linear_raw="$(ask bob)"
+  bob_linear="$(answer "${bob_linear_raw}")"
+  for who in alice_linear bob_linear; do
+    printf '\n\033[1m%s\033[0m\n' "${who/_/ on }"
+    printf '%s\n' "${!who}" | sed 's/^/  | /'
+  done
+  echo
+
+  check "bob's Linear answer quotes issue identifiers" has "${bob_linear}" "${issue_re}"
+  check "bob is not told his Linear account isn't connected" lacks "${bob_linear}" "[Ii]sn.t connected|[Nn]ot connected"
+  check "alice is told her Linear account isn't connected" says "${alice_linear}" "${not_connected_re}"
+  check "alice's answer quotes no issue identifiers" lacks "${alice_linear}" "${issue_re}"
+else
+  log "Linear: skipped (set LINEAR_PER_USER in .env and connect Linear for bob to include it)"
 fi
 
 if ((failures)); then

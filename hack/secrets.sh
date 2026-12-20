@@ -4,7 +4,7 @@
 #
 #   SLACK_BOT_TOKEN + SLACK_APP_TOKEN -> kagent-triggers/slack-bot
 #   STRIPE_API_KEY                    -> kagent/mcp-stripe   (Authorization: Bearer ...)
-#   LINEAR_API_KEY                    -> kagent/mcp-linear
+#   LINEAR_API_KEY                    -> kagent/mcp-linear (not with LAB_IDENTITY and LINEAR_PER_USER)
 #   GITHUB_TOKEN                      -> kagent/mcp-github
 #   OPENROUTER_API_KEY                -> company/design-studio (image generation)
 #   LAB_IDENTITY (demo or locked)     -> keycloak/keycloak-admin, access-broker/access-broker
@@ -19,7 +19,7 @@ set -euo pipefail
 # in your shell should not end up in the cluster.
 unset LINEAR_OAUTH_AUTHORIZE_URL LINEAR_OAUTH_TOKEN_URL LINEAR_OAUTH_REVOKE_URL
 unset SLACK_BOT_TOKEN SLACK_APP_TOKEN STRIPE_API_KEY LINEAR_API_KEY GITHUB_TOKEN LAB_IDENTITY
-unset LINEAR_OAUTH_CLIENT_ID LINEAR_OAUTH_CLIENT_SECRET
+unset LINEAR_OAUTH_CLIENT_ID LINEAR_OAUTH_CLIENT_SECRET LINEAR_PER_USER
 source "$(dirname "$0")/lib.sh"
 need kubectl jq
 
@@ -39,11 +39,12 @@ apply_secret() {
   log "secret ${ns}/${name} updated"
 }
 
+# drop_secret <namespace> <name> [why]
 drop_secret() {
-  local ns="$1" name="$2"
+  local ns="$1" name="$2" why="${3:-its key is no longer in .env}"
   if kc -n "${ns}" get secret "${name}" >/dev/null 2>&1; then
     kc -n "${ns}" delete secret "${name}" >/dev/null
-    log "secret ${ns}/${name} removed (its key is no longer in .env)"
+    log "secret ${ns}/${name} removed (${why})"
   fi
 }
 
@@ -66,9 +67,21 @@ else
   drop_secret kagent-triggers slack-bot
 fi
 
+# Linear as the person (LAB_IDENTITY and LINEAR_PER_USER): the connector
+# calls the access broker with each caller's token, so no shared Linear key
+# may stay in the cluster, even if LINEAR_API_KEY is still in .env.
+linear_per_user=false
+if identity_on && [[ -n "${LINEAR_PER_USER:-}" ]]; then
+  linear_per_user=true
+fi
+
 for pair in stripe:STRIPE_API_KEY linear:LINEAR_API_KEY github:GITHUB_TOKEN; do
   name="${pair%%:*}" var="${pair#*:}"
-  if [[ -n "${!var:-}" ]]; then
+  if [[ "${name}" == linear && "${linear_per_user}" == true ]]; then
+    [[ -z "${LINEAR_API_KEY:-}" ]] ||
+      log "LINEAR_PER_USER is set: the shared LINEAR_API_KEY in .env is not used"
+    drop_secret "${KAGENT_NAMESPACE}" mcp-linear "Linear runs per person through the access broker"
+  elif [[ -n "${!var:-}" ]]; then
     apply_secret "${KAGENT_NAMESPACE}" "mcp-${name}" "authorization=Bearer ${!var}"
   else
     drop_secret "${KAGENT_NAMESPACE}" "mcp-${name}"

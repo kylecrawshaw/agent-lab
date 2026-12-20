@@ -264,7 +264,18 @@ k8s_resource(
 
 # Each connector pack (further down) is applied only when its key is in .env.
 CONNECTORS = [('stripe', 'STRIPE_API_KEY'), ('linear', 'LINEAR_API_KEY'), ('github', 'GITHUB_TOKEN')]
-CONNECTORS_ON = [name for name, var in CONNECTORS if ENV.get(var)]
+
+# Linear can also run as the person asking (step 3, docs/identity.md): with
+# LAB_IDENTITY and LINEAR_PER_USER it calls the access broker's MCP gateway
+# with each caller's token, needs no LINEAR_API_KEY, and ignores one.
+LINEAR_PER_USER = bool(IDENTITY and ENV.get('LINEAR_PER_USER'))
+if ENV.get('LINEAR_PER_USER') and not IDENTITY:
+    print('connector linear: LINEAR_PER_USER needs LAB_IDENTITY; it is ignored')
+
+def connector_on(name, var):
+    return bool(ENV.get(var)) or (name == 'linear' and LINEAR_PER_USER)
+
+CONNECTORS_ON = [name for name, var in CONNECTORS if connector_on(name, var)]
 
 def with_connector_subagents(rendered):
     """Adds the agents in agents/connectors/<name>/concierge.yaml to the
@@ -378,15 +389,22 @@ if IDENTITY == 'locked':
 
 connector_resources = []
 for name, var in CONNECTORS:
-    if not ENV.get(var):
+    if not connector_on(name, var):
         print('connector %s: off (set %s in .env to turn it on)' % (name, var))
         continue
-    connector_yaml = kustomize('agents/connectors/' + name)
+    # Per person, the connector needs the broker and no shared-key Secret
+    # (hack/secrets.sh removes kagent/mcp-linear then).
+    per_user = name == 'linear' and LINEAR_PER_USER
+    if per_user:
+        print('connector linear: per person, through the access broker (LINEAR_PER_USER)')
+        connector_yaml = kustomize('identity/agents/connectors/linear')
+    else:
+        connector_yaml = kustomize('agents/connectors/' + name)
     k8s_yaml(connector_yaml)
     k8s_resource(
         new_name='connector-' + name,
         objects=objects_of(connector_yaml),
-        resource_deps=['secrets', 'skills', 'kagent'],
+        resource_deps=(['access-broker'] if per_user else ['secrets']) + ['skills', 'kagent'],
         labels=['connectors'],
     )
     connector_resources.append('connector-' + name)

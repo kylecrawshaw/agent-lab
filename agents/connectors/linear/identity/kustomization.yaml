@@ -1,0 +1,76 @@
+# Linear as the person (LAB_IDENTITY with LINEAR_PER_USER=1,
+# docs/identity.md): the linear RemoteMCPServer calls the access broker's MCP
+# gateway instead of Linear, with the caller's Keycloak token, and the broker
+# calls Linear with that person's own Linear token. No shared Linear key is
+# used.
+#
+# A kustomize Component, not an overlay: an overlay cannot sit inside the base
+# it patches. identity/agents/connectors/linear renders agents/connectors/linear
+# with it, and the Tiltfile applies that instead of the base when
+# LAB_IDENTITY and LINEAR_PER_USER are set.
+#
+# - url: the broker's gateway, /mcp/linear, on its Service. No headersFrom: a
+#   passthrough server cannot set Authorization there, and the broker's origin
+#   has no static credential to inject.
+# - tokenPassthrough: the Go runtime copies the A2A request's Authorization
+#   header onto each call; project-coordinator runs on kagent-default, which
+#   supports it.
+# - kagent.dev/discovery: disabled: the controller's own tool discovery has no
+#   person's token, and the gateway answers 401 without one. So the template
+#   names its tools. The names are Linear's read-only tools as published by
+#   https://mcp.linear.app/mcp/readonly; they must match the broker's catalog
+#   (platform/access-broker/internal/vendors/linear/catalog.json), which
+#   test/hack/linear.bats checks when the catalog is present.
+# - The prompt gains one line: a "not connected" tool answer is reported and
+#   the run stops, so the person sees the Connect Linear button in Slack.
+#   The rest of the prompt is the base's, word for word (checked by the test).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: RemoteMCPServer
+      name: linear
+    patch: |-
+      apiVersion: api.kagent.dev/v1alpha3
+      kind: RemoteMCPServer
+      metadata:
+        name: linear
+        labels:
+          kagent.dev/discovery: disabled
+      spec:
+        description: Linear issues, projects and cycles, read-only, as the person asking (through the access broker).
+        url: http://access-broker.access-broker.svc.cluster.local:8080/mcp/linear
+        tokenPassthrough: true
+        headersFrom: null
+  - target:
+      kind: AgentTemplate
+      name: project-coordinator
+    patch: |-
+      - op: add
+        path: /spec/tools/0/mcp/tools
+        value:
+          - list_issues
+          - get_issue
+          - list_issue_statuses
+          - list_issue_labels
+          - list_comments
+          - list_projects
+          - get_project
+          - list_project_labels
+          - list_cycles
+          - list_teams
+          - get_team
+          - list_users
+          - get_user
+          - list_documents
+          - get_document
+      - op: replace
+        path: /spec/systemPrompt
+        value: |
+          You keep Acme Co.'s operations, sales and leadership teams up to date on
+          product work tracked in Linear, in plain language for people who don't use
+          Linear. Look up the issues and projects you are asked about, then explain
+          what is done, what is next, what is late and what needs a decision.
+          Use weekly-update for status posts and meeting-notes for meeting summaries.
+          Quote issue identifiers (like ENG-123) so readers can find them.
+          If a Linear tool answers that the person's Linear account isn't connected, say so in one sentence and stop: don't guess, and don't try other tools.

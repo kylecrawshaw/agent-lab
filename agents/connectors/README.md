@@ -8,6 +8,7 @@ stores it as a Secret and applies the folder.
 |---|---|---|---|---|
 | [`stripe/`](stripe/stripe.yaml) | `https://mcp.stripe.com` | `revenue-analyst` | Finance: MRR, churn, failed payments, refunds | `STRIPE_API_KEY` |
 | [`linear/`](linear/linear.yaml) | `https://mcp.linear.app/mcp/readonly` | `project-coordinator` | Ops and program managers: status updates from issues and projects | `LINEAR_API_KEY` |
+| [`linear/identity/`](linear/identity/kustomization.yaml) | the access broker's gateway, which calls `https://mcp.linear.app/mcp/readonly` as the person | `project-coordinator` | The same, each person seeing their own Linear | `LINEAR_PER_USER=1` with `LAB_IDENTITY` (no key) |
 | [`github/`](github/github.yaml) | `https://api.githubcopilot.com/mcp/readonly` | `release-notes-writer` | Marketing and support: customer-facing release notes from merged PRs | `GITHUB_TOKEN` |
 | [`github/`](github/coder.yaml) | the same, plus `https://api.githubcopilot.com/mcp/` for writes | `coder` | Engineering: a coding agent that opens pull requests | `GITHUB_TOKEN` with write access |
 | [`github/`](github/pr-checks.yaml) | the read-only endpoint | `pr-checks-watcher` | Engineering: reports all checks on a repository's open pull requests, polled by the bridge's `polls:` rule (see [triggers](../../triggers/README.md)) | `GITHUB_TOKEN` with Checks and Commit statuses read |
@@ -66,6 +67,25 @@ compiled config and binds it to the MCP server's address in the egress policy,
 so the header is attached to requests to that server only. The model never
 sees the key, and the sandbox can only reach the hosts kagent inferred from
 the agent's tools and model.
+
+## Linear as the person asking
+
+With `LAB_IDENTITY` and `LINEAR_PER_USER=1` in `.env`, Tilt applies
+`identity/agents/connectors/linear` instead of this folder: the `linear`
+RemoteMCPServer points at the access broker's MCP gateway
+(`http://access-broker.access-broker.svc.cluster.local:8080/mcp/linear`) with
+`tokenPassthrough: true` and no `headersFrom`, so kagent sends the asking
+person's Keycloak token and the broker calls Linear with that person's own
+Linear token. Nobody's Linear key is shared: `hack/secrets.sh` removes
+`kagent/mcp-linear` in this mode even if `LINEAR_API_KEY` is still in `.env`.
+
+Each person connects Linear once, from the Connect Linear button the Slack
+bot shows after an answer that needed it, or with `/agents connect linear`.
+Until then the Linear tools answer that their account isn't connected, and
+`project-coordinator` says so and stops. kagent's tool discovery is off for
+this server (the gateway needs a person's token), so the template lists the
+Linear tools it uses by name. Walkthrough and offboarding:
+[docs/identity.md](../../docs/identity.md#linear-as-the-person).
 
 ## Keep them safe to play with
 
