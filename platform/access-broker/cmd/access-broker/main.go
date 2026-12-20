@@ -1,9 +1,15 @@
 // access-broker signs Slack people in to the company identity provider and
-// hands the Slack bot short access tokens for them.
+// hands the Slack bot short access tokens for them. From step 3 it also keeps
+// each person's own vendor connections (Linear).
 //
-// It keeps each person's refresh token encrypted in SQLite and never logs a
-// token. Routes: the bot-facing /v1 API (bearer BROKER_BOT_TOKEN), the
-// browser sign-in pages under /signin, and /healthz. See docs/identity.md.
+// It keeps refresh tokens and vendor tokens encrypted in SQLite and never
+// logs a token. Routes: the bot-facing /v1 API (bearer BROKER_BOT_TOKEN), the
+// browser sign-in pages under /signin, the connect pages under /connect, and
+// /healthz. See docs/identity.md.
+//
+// Subcommands, for kubectl exec (the image has no shell):
+//
+//	access-broker inspect connections   who has connected which vendor (no tokens)
 package main
 
 import (
@@ -20,6 +26,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/httpapi"
@@ -29,6 +36,9 @@ import (
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/secretbox"
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/store"
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/tokens"
+	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/vault"
+	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/vendors"
+	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/vendors/linear"
 )
 
 func main() {
@@ -59,6 +69,16 @@ type config struct {
 	EventsToken  string
 	StateKey     []byte
 	VaultKey     []byte
+	// Linear (step 3). The client is optional: without it the broker
+	// registers itself at Linear's authorization server.
+	LinearMCPURL       string
+	LinearClientID     string
+	LinearClientSecret secret.Secret
+	// The hand-made client's endpoints; empty means Linear's documented
+	// ones. Not used without LinearClientID.
+	LinearAuthorizeURL string
+	LinearTokenURL     string
+	LinearRevokeURL    string
 }
 
 func loadConfig(args []string, getenv func(string) string) (config, error) {
@@ -79,6 +99,10 @@ func loadConfig(args []string, getenv func(string) string) (config, error) {
 	fs.StringVar(&c.EventsURL, "events-url", env("SLACK_BOT_EVENTS_URL", ""), "the bot's /identity/events URL; empty sends no events (SLACK_BOT_EVENTS_URL)")
 	fs.StringVar(&c.Audience, "token-audience", env("TOKEN_AUDIENCE", "access-broker"), "audience access tokens must carry (TOKEN_AUDIENCE)")
 	azp := fs.String("allowed-azp", env("ACCESS_BROKER_ALLOWED_AZP", ""), "comma-separated clients (azp) access tokens may be issued to; empty means the OIDC client (ACCESS_BROKER_ALLOWED_AZP)")
+	fs.StringVar(&c.LinearMCPURL, "linear-mcp-url", env("LINEAR_MCP_URL", linear.DefaultMCPURL), "Linear's MCP endpoint (LINEAR_MCP_URL)")
+	fs.StringVar(&c.LinearAuthorizeURL, "linear-oauth-authorize-url", env("LINEAR_OAUTH_AUTHORIZE_URL", ""), "a hand-made Linear app's authorization endpoint; empty means "+linear.DefaultAuthorizeURL+" (LINEAR_OAUTH_AUTHORIZE_URL)")
+	fs.StringVar(&c.LinearTokenURL, "linear-oauth-token-url", env("LINEAR_OAUTH_TOKEN_URL", ""), "a hand-made Linear app's token endpoint; empty means "+linear.DefaultTokenURL+" (LINEAR_OAUTH_TOKEN_URL)")
+	fs.StringVar(&c.LinearRevokeURL, "linear-oauth-revoke-url", env("LINEAR_OAUTH_REVOKE_URL", ""), "a hand-made Linear app's revocation endpoint; empty means "+linear.DefaultRevokeURL+" (LINEAR_OAUTH_REVOKE_URL)")
 	level := fs.String("log-level", env("LOG_LEVEL", "info"), "debug, info, warn or error (LOG_LEVEL)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
@@ -104,6 +128,11 @@ func loadConfig(args []string, getenv func(string) string) (config, error) {
 	}
 	if c.Issuer == "" {
 		return c, errors.New("OIDC_ISSUER is required")
+	}
+	c.LinearClientID = strings.TrimSpace(getenv("LINEAR_OAUTH_CLIENT_ID"))
+	c.LinearClientSecret = secret.New(strings.TrimSpace(getenv("LINEAR_OAUTH_CLIENT_SECRET")))
+	if c.LinearClientID == "" && !c.LinearClientSecret.IsZero() {
+		return c, errors.New("LINEAR_OAUTH_CLIENT_SECRET is set without LINEAR_OAUTH_CLIENT_ID")
 	}
 	var err error
 	if c.StateKey, err = key("STATE_KEY", getenv, 32, false); err != nil {
@@ -135,6 +164,9 @@ func key(name string, getenv func(string) string, size int, exact bool) ([]byte,
 }
 
 func run(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "inspect" {
+		return inspect(ctx, args[1:], getenv, out)
+	}
 	cfg, err := loadConfig(args, getenv)
 	if err != nil {
 		return err
@@ -158,6 +190,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	if err != nil {
 		return err
 	}
+	vlt, err := newVault(cfg, db, box, log)
+	if err != nil {
+		return err
+	}
 	var notifier notify.Notifier = notify.Discard{}
 	if cfg.EventsURL != "" {
 		notifier = &notify.HTTP{URL: cfg.EventsURL, Token: cfg.EventsToken}
@@ -172,6 +208,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 		PublicURL: cfg.PublicURL,
 		Notifier:  notifier,
 		Log:       log,
+		Vault:     vlt,
+		Vendors:   vlt.Vendors,
 	})
 	if err != nil {
 		return err
@@ -191,7 +229,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 		_ = srv.Shutdown(shutdown)
 	}()
 	log.Info("access-broker listening", "addr", ln.Addr().String(), "publicURL", cfg.PublicURL, "issuer", cfg.Issuer,
-		"internalURL", cfg.InternalURL, "clientID", cfg.ClientID, "db", cfg.DBPath, "events", cfg.EventsURL != "")
+		"internalURL", cfg.InternalURL, "clientID", cfg.ClientID, "db", cfg.DBPath, "events", cfg.EventsURL != "",
+		"vendors", vlt.Vendors.Names(), "linearMCP", cfg.LinearMCPURL, "linearStaticClient", cfg.LinearClientID != "")
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -217,4 +256,59 @@ func purge(ctx context.Context, db store.Store, log *slog.Logger) {
 		case <-t.C:
 		}
 	}
+}
+
+// newVault builds the vendor registry (Linear) and the vault over it.
+func newVault(cfg config, db *store.SQLite, box *secretbox.Box, log *slog.Logger) (*vault.Vault, error) {
+	lin, err := linear.New(linear.Config{
+		MCPURL:       cfg.LinearMCPURL,
+		RedirectURL:  strings.TrimSuffix(cfg.PublicURL, "/") + "/connect/" + linear.Name + "/callback",
+		ClientID:     cfg.LinearClientID,
+		ClientSecret: cfg.LinearClientSecret,
+		AuthorizeURL: cfg.LinearAuthorizeURL,
+		TokenURL:     cfg.LinearTokenURL,
+		RevokeURL:    cfg.LinearRevokeURL,
+		Store:        db,
+		Box:          box,
+		Log:          log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &vault.Vault{Store: db, Box: box, Vendors: vendors.NewRegistry(lin), Log: log}, nil
+}
+
+// inspect prints what the broker holds without any token material:
+//
+//	access-broker inspect connections
+func inspect(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
+	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
+	dbPath := fs.String("db", getenv("DB_PATH"), "SQLite file (DB_PATH)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 || fs.Arg(0) != "connections" {
+		return errors.New("usage: access-broker inspect [--db FILE] connections")
+	}
+	if *dbPath == "" {
+		*dbPath = "/var/lib/access-broker/broker.db"
+	}
+	db, err := store.OpenSQLite(ctx, *dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	conns, err := db.AllConnections(ctx)
+	if err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "EMAIL\tSLACK USER\tVENDOR\tSCOPES\tCONNECTED")
+	for _, c := range conns {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.Email, c.SlackUser, c.Vendor, strings.Join(c.Scopes, " "), c.ConnectedAt.UTC().Format(time.RFC3339))
+	}
+	if len(conns) == 0 {
+		fmt.Fprintln(tw, "(no connections)")
+	}
+	return tw.Flush()
 }

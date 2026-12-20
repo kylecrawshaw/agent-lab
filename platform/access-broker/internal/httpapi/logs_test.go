@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -56,5 +58,62 @@ func TestLogsHoldNoTokens(t *testing.T) {
 	}
 	if strings.Contains(logs, "eyJ") {
 		t.Fatal("log contains something that looks like a JWT")
+	}
+}
+
+// TestConnectLogsHoldNoTokens runs the connect flow, refreshes, a refused
+// and a failed refresh, a bad code, Disconnect and Sign out with debug
+// logging, and looks for every secret the fake vendor issued (client
+// secret, codes, access and refresh tokens) in the captured log.
+func TestConnectLogsHoldNoTokens(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.vendor.SetAccessTTL(30 * time.Second) // under the vault's minimum: every Token refreshes
+	h.signedIn("U1", alice)
+	h.signedIn("U2", bob)
+	if resp, body := h.connect(h.connectLink("U1", "linear", "r1"), "alice"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("connect: HTTP %d: %s", resp.StatusCode, body)
+	}
+	h.connect(h.connectLink("U2", "linear", "r2"), "bob")
+	for range 3 {
+		if _, err := h.vault.Token(ctx, "sub-alice", "linear"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.vendor.FailRefresh("server_error", http.StatusBadGateway)
+	_, _ = h.vault.Token(ctx, "sub-alice", "linear")
+	h.vendor.FailRefresh("invalid_grant", http.StatusBadRequest)
+	_, _ = h.vault.Token(ctx, "sub-bob", "linear")
+	h.vendor.FailRefresh("", 0)
+
+	// A callback with a made-up code fails at the exchange.
+	link, _ := url.Parse(h.connectLink("U1", "linear", "r3"))
+	h.get(link.String()) // the page sets the link's cookie
+	if resp, body := h.get(publicURL + "/connect/linear/callback?code=bogus&state=" + url.QueryEscape(link.Query().Get("state"))); resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("bogus code: HTTP %d: %s", resp.StatusCode, body)
+	}
+
+	h.connect(h.connectLink("U1", "linear", "r4"), "alice")
+	h.api("DELETE", "/v1/users/T1/U1/connections/linear", nil, nil)
+	h.connect(h.connectLink("U1", "linear", "r5"), "alice")
+	h.api("POST", "/v1/signout", map[string]string{"slackTeam": "T1", "slackUser": "U1"}, nil)
+
+	logs := h.logs.String()
+	for _, msg := range []string{"vendor connected", "vendor token refreshed", "vendor tokens removed", "vendor disconnected", "registered OAuth client"} {
+		if !strings.Contains(logs, `"msg":"`+msg+`"`) {
+			t.Fatalf("expected %q in the log:\n%s", msg, logs)
+		}
+	}
+	issued := h.vendor.Issued()
+	if len(issued) < 10 {
+		t.Fatalf("only %d issued values recorded", len(issued))
+	}
+	for _, v := range append(append(issued, h.idp.Issued()...), botToken) {
+		if strings.Contains(logs, v) {
+			t.Fatalf("log contains an issued secret (%d chars)", len(v))
+		}
+	}
+	if strings.Contains(logs, "lin_at_") || strings.Contains(logs, "lin_rt_") || strings.Contains(logs, "csecret-") {
+		t.Fatal("log contains something that looks like a vendor token")
 	}
 }

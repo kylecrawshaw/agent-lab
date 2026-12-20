@@ -1,6 +1,7 @@
 // Package httpapi is the broker's HTTP surface: the bot-facing /v1 API
-// (bot.go), the browser sign-in pages (signin.go), and the probe. Later
-// steps add the connect pages and the MCP gateway beside them in Routes.
+// (bot.go), the browser sign-in pages (signin.go), the vendor connect pages
+// (connect.go, step 3), and the probe. The MCP gateway (package mcpgw) is
+// mounted beside them through Handler's extra routes.
 package httpapi
 
 import (
@@ -18,9 +19,11 @@ import (
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/secretbox"
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/store"
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/tokens"
+	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/vault"
+	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/vendors"
 )
 
-// LinkTTL is how long a sign-in link stays usable.
+// LinkTTL is how long a sign-in or connect link stays usable.
 const LinkTTL = 10 * time.Minute
 
 // IdP is the part of idp.Provider the sign-in pages use.
@@ -30,7 +33,9 @@ type IdP interface {
 	Logout(ctx context.Context, refresh secret.Secret) error
 }
 
-// Config wires a Server. Every field but Notifier, Log and Now is required.
+// Config wires a Server. Every field but Vault, Vendors, Notifier, Log and
+// Now is required. Without Vault and Vendors the broker has no connect
+// pages: connect links answer unknown_vendor.
 type Config struct {
 	Store    store.Store
 	Tokens   *tokens.Service
@@ -43,6 +48,9 @@ type Config struct {
 	Notifier  notify.Notifier
 	Log       *slog.Logger
 	Now       func() time.Time
+	// Vault and Vendors (step 3) keep people's vendor connections.
+	Vault   *vault.Vault
+	Vendors vendors.Registry
 }
 
 // Server serves every broker route.
@@ -57,6 +65,8 @@ type Server struct {
 	notifier  notify.Notifier
 	log       *slog.Logger
 	now       func() time.Time
+	vault     *vault.Vault
+	vendors   vendors.Registry
 }
 
 // New checks the configuration. In particular it refuses an empty bot
@@ -76,6 +86,10 @@ func New(cfg Config) (*Server, error) {
 		store: cfg.Store, tokens: cfg.Tokens, idp: cfg.IdP, box: cfg.Box,
 		states: stateSigner{key: cfg.StateKey}, botToken: strings.TrimSpace(cfg.BotToken),
 		publicURL: strings.TrimSuffix(cfg.PublicURL, "/"), notifier: cfg.Notifier, log: cfg.Log, now: cfg.Now,
+		vault: cfg.Vault, vendors: cfg.Vendors,
+	}
+	if s.vault == nil {
+		s.vendors = nil // nothing to connect to without a vault
 	}
 	if s.notifier == nil {
 		s.notifier = notify.Discard{}
@@ -89,19 +103,24 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// Routes registers every route on mux. Later PRs add their groups here.
+// Routes registers every route on mux.
 func (s *Server) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	s.botRoutes(mux)
 	s.signinRoutes(mux)
+	s.connectRoutes(mux)
 }
 
-// Handler is the whole broker: Routes behind a request log that records the
-// method and path only, never the query (it carries codes and states) or
-// headers (they carry bearers).
-func (s *Server) Handler() http.Handler {
+// Handler is the whole broker: Routes, plus any extra route groups (the MCP
+// gateway), behind a request log that records the method and path only,
+// never the query (it carries codes and states) or headers (they carry
+// bearers).
+func (s *Server) Handler(extra ...func(*http.ServeMux)) http.Handler {
 	mux := http.NewServeMux()
 	s.Routes(mux)
+	for _, add := range extra {
+		add(mux)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		start := time.Now()

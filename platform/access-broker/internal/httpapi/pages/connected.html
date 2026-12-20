@@ -1,0 +1,6 @@
+{{define "body"}}
+<h1>{{.Vendor}} is connected</h1>
+<p>Agents can now read {{.Vendor}} as {{.Email}}. Go back to Slack and press <strong>Run again</strong> to repeat your question.</p>
+<p class="muted">You can close this tab.</p>
+{{if .Script}}<script>{{.Script}}</script>{{end}}
+{{end}}

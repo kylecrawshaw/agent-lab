@@ -48,7 +48,7 @@ die()  { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 kc() { kubectl --context "${KUBE_CONTEXT}" "$@"; }
 
 need() {
-  local missing=()
+  local missing=() cmd
   for cmd in "$@"; do
     command -v "${cmd}" >/dev/null 2>&1 || missing+=("${cmd}")
   done

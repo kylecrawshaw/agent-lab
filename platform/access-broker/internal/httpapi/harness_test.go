@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -23,6 +24,10 @@ import (
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/secretbox"
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/store"
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/tokens"
+	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/vault"
+	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/vendors"
+	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/vendors/linear"
+	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/vendortest"
 )
 
 const (
@@ -78,12 +83,15 @@ type harness struct {
 	logs   *syncBuffer
 	clock  *clock
 	tokens *tokens.Service
+	vendor *vendortest.Server // the fake Linear
+	vault  *vault.Vault
+	jar    http.CookieJar // the browser's cookies (get and post)
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	ctx := context.Background()
-	h := &harness{t: t, idp: idptest.New(t), notes: &fakeNotifier{}, logs: &syncBuffer{}, clock: &clock{}}
+	h := &harness{t: t, idp: idptest.New(t), notes: &fakeNotifier{}, logs: &syncBuffer{}, clock: &clock{}, jar: newJar()}
 	log := slog.New(slog.NewJSONHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	st, err := store.OpenSQLite(ctx, filepath.Join(t.TempDir(), "broker.db"))
@@ -106,11 +114,18 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	h.tokens = &tokens.Service{Store: st, IdP: prov, Box: h.box, Log: log, Now: h.clock.Now}
+	h.vendor = vendortest.New(t)
+	lin, err := linear.New(linear.Config{MCPURL: h.vendor.MCPURL(), RedirectURL: publicURL + "/connect/linear/callback", Store: st, Box: h.box, Log: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.vault = &vault.Vault{Store: st, Box: h.box, Vendors: vendors.NewRegistry(lin), Log: log, Now: h.clock.Now}
 	stateKey := make([]byte, 32)
 	_, _ = rand.Read(stateKey)
 	s, err := New(Config{
 		Store: st, Tokens: h.tokens, IdP: prov, Box: h.box, StateKey: stateKey, BotToken: botToken,
 		PublicURL: publicURL, Notifier: h.notes, Log: log, Now: h.clock.Now,
+		Vault: h.vault, Vendors: h.vault.Vendors,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -162,15 +177,46 @@ func (h *harness) link(user, email, ref string) string {
 	return out.URL
 }
 
-// get fetches a broker URL (given on PUBLIC_URL) without following redirects.
+func newJar() http.CookieJar {
+	j, _ := cookiejar.New(nil)
+	return j
+}
+
+// get fetches a broker URL (given on PUBLIC_URL) in the harness's browser,
+// without following redirects.
 func (h *harness) get(public string) (*http.Response, string) {
+	h.t.Helper()
+	return h.getIn(h.jar, public)
+}
+
+// getIn is get in another browser (its own cookie jar).
+func (h *harness) getIn(jar http.CookieJar, public string) (*http.Response, string) {
+	h.t.Helper()
+	return h.do(jar, http.MethodGet, public, nil)
+}
+
+// postIn posts a form to a broker path in the browser with jar.
+func (h *harness) postIn(jar http.CookieJar, public string, form url.Values) (*http.Response, string) {
+	h.t.Helper()
+	return h.do(jar, http.MethodPost, public, form)
+}
+
+func (h *harness) do(jar http.CookieJar, method, public string, form url.Values) (*http.Response, string) {
 	h.t.Helper()
 	u, err := url.Parse(public)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := c.Get(h.srv.URL + u.RequestURI())
+	c := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req, _ := http.NewRequest(method, h.srv.URL+u.RequestURI(), body)
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	resp, err := c.Do(req)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -195,4 +241,59 @@ func (h *harness) signIn(link string) (*http.Response, string) {
 	h.t.Helper()
 	back := h.idp.Browse(h.t, h.start(link))
 	return h.get(back.String())
+}
+
+// signedIn signs a Slack user in as the fake IdP person given.
+func (h *harness) signedIn(user string, who idptest.User) {
+	h.t.Helper()
+	h.idp.SetUser(who)
+	if resp, body := h.signIn(h.link(user, who.Email, "r-"+user)); resp.StatusCode != http.StatusOK {
+		h.t.Fatalf("sign-in %s: HTTP %d: %s", user, resp.StatusCode, body)
+	}
+}
+
+var (
+	alice = idptest.User{Subject: "sub-alice", Email: "alice@acme.dev", EmailVerified: true, Groups: []string{"people-ops"}}
+	bob   = idptest.User{Subject: "sub-bob", Email: "bob@acme.dev", EmailVerified: true, Groups: []string{"finance"}}
+)
+
+// connectLink asks for a connect link and returns its URL.
+func (h *harness) connectLink(user, vendor, ref string) string {
+	h.t.Helper()
+	var out struct {
+		URL string `json:"url"`
+	}
+	code := h.api("POST", "/v1/connect-links", map[string]string{"slackTeam": "T1", "slackUser": user, "vendor": vendor, "ref": ref}, &out)
+	if code != http.StatusCreated {
+		h.t.Fatalf("connect-links: HTTP %d", code)
+	}
+	if !strings.HasPrefix(out.URL, publicURL+"/connect/"+vendor+"/start?state=") {
+		h.t.Fatalf("connect URL = %s", out.URL)
+	}
+	return out.URL
+}
+
+// connect plays the browser through a connect link as the vendor account
+// given: the confirmation page, Continue, the vendor, and the callback.
+func (h *harness) connect(link, account string) (*http.Response, string) {
+	h.t.Helper()
+	if resp, body := h.get(link); resp.StatusCode != http.StatusOK {
+		h.t.Fatalf("connect start: HTTP %d: %s", resp.StatusCode, body)
+	}
+	resp, body := h.cont(h.jar, link)
+	if resp.StatusCode != http.StatusSeeOther {
+		h.t.Fatalf("continue: HTTP %d: %s", resp.StatusCode, body)
+	}
+	h.vendor.SetAccount(account)
+	return h.get(h.vendor.Browse(h.t, resp.Header.Get("Location")).String())
+}
+
+// cont presses Continue on a connect link's page in the browser with jar.
+func (h *harness) cont(jar http.CookieJar, link string) (*http.Response, string) {
+	h.t.Helper()
+	u, err := url.Parse(link)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return h.postIn(jar, publicURL+strings.TrimSuffix(u.Path, "/start")+"/continue", url.Values{"state": {u.Query().Get("state")}})
 }

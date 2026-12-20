@@ -2,9 +2,10 @@
 // encrypted refresh token, single-use link states, and an audit log.
 //
 // Store is an interface so the SQLite implementation (sqlite.go) can be
-// replaced by PostgreSQL later; later PRs add vendor tables beside it. No
-// method takes or returns plaintext token material: refresh tokens arrive
-// and leave already sealed by secretbox.
+// replaced by PostgreSQL later. VendorStore (step 3) keeps each person's
+// vendor connections and the OAuth clients the broker registered. No method
+// takes or returns plaintext token material: tokens and client secrets
+// arrive and leave already sealed by secretbox.
 package store
 
 import (
@@ -95,6 +96,14 @@ const (
 	ActionSignOut       = "signout"
 )
 
+// Audit actions written by step 3.
+const (
+	ActionConnect    = "connect"
+	ActionDisconnect = "disconnect"
+	ActionVendor401  = "vendor_401"
+	ActionMCPCall    = "mcp_call"
+)
+
 // Store is the broker's persistent state.
 type Store interface {
 	// UpsertUser binds u.Subject to (u.SlackTeam, u.SlackUser) and saves
@@ -126,4 +135,72 @@ type Store interface {
 
 	Audit(ctx context.Context, e AuditEntry) error
 	Close() error
+}
+
+// VendorTokens is one person's connection to one vendor. The token fields
+// are sealed; Scopes is what the vendor granted.
+type VendorTokens struct {
+	Subject     string
+	Vendor      string
+	AccessEnc   []byte
+	RefreshEnc  []byte // nil when the vendor issued none
+	Scopes      []string
+	ExpiresAt   time.Time // of the access token; zero when the vendor does not say
+	ConnectedAt time.Time
+	UpdatedAt   time.Time
+}
+
+// Connection is what may be shown about a vendor connection: never a token.
+type Connection struct {
+	Subject     string
+	Email       string // filled by AllConnections only
+	SlackUser   string // filled by AllConnections only
+	Vendor      string
+	Scopes      []string
+	ConnectedAt time.Time
+	UpdatedAt   time.Time
+}
+
+// OAuthClient is the broker's own client at a vendor's authorization
+// server, made by dynamic registration (RFC 7591). SecretEnc is sealed and
+// nil for a public client; RegistrationJSON is the registration answer with
+// every secret removed.
+type OAuthClient struct {
+	Vendor           string
+	ClientID         string
+	SecretEnc        []byte
+	RegistrationJSON string
+	CreatedAt        time.Time
+}
+
+// VendorStore keeps vendor connections and OAuth clients (step 3).
+//
+// Deletion rules: a person's vendor_tokens row goes only on Disconnect, Sign
+// out, or that vendor refusing the row's tokens (HTTP 401 or invalid_grant).
+// A failed company sign-in refresh never deletes it.
+type VendorStore interface {
+	// PutVendorTokens inserts or replaces one connection.
+	PutVendorTokens(ctx context.Context, t VendorTokens) error
+	GetVendorTokens(ctx context.Context, subject, vendor string) (VendorTokens, error)
+	// UpdateVendorTokens replaces the tokens of an existing connection only
+	// while its access_token_enc still equals oldAccessEnc; it never
+	// inserts, and reports whether the row changed.
+	UpdateVendorTokens(ctx context.Context, t VendorTokens, oldAccessEnc []byte) (bool, error)
+	// DeleteVendorTokens removes one connection; deleting a connection
+	// that does not exist is not an error. It reports whether a row went.
+	DeleteVendorTokens(ctx context.Context, subject, vendor string) (bool, error)
+	// DeleteAllVendorTokens removes every connection of a person.
+	DeleteAllVendorTokens(ctx context.Context, subject string) (int64, error)
+	// ListConnections returns a person's connections, by vendor name.
+	ListConnections(ctx context.Context, subject string) ([]Connection, error)
+	// AllConnections returns every connection with the person's email and
+	// Slack user, for the inspect subcommand.
+	AllConnections(ctx context.Context) ([]Connection, error)
+
+	GetOAuthClient(ctx context.Context, vendor string) (OAuthClient, error)
+	// PutOAuthClient inserts or replaces the client for a vendor.
+	PutOAuthClient(ctx context.Context, c OAuthClient) error
+	// DeleteOAuthClient removes a vendor's client if it is still clientID,
+	// and reports whether a row went.
+	DeleteOAuthClient(ctx context.Context, vendor, clientID string) (bool, error)
 }

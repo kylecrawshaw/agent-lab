@@ -1,0 +1,10 @@
+{{define "body"}}
+<h1>Connect {{.Vendor}} for {{.Email}}</h1>
+<p>Agents will read {{.Vendor}} as you, with the access you approve on the next page ({{.Scopes}}). Nobody else's questions use your account.</p>
+<p>Check that you sign in to {{.Vendor}} with your own account. You can disconnect at any time with <code>/agents connections</code> in Slack.</p>
+<form class="actions" method="post" action="{{.ContinueURL}}">
+<input type="hidden" name="state" value="{{.State}}">
+<button class="button primary" type="submit">Continue to {{.Vendor}}</button>
+<a class="button" href="{{.CancelURL}}">Cancel</a>
+</form>
+{{end}}

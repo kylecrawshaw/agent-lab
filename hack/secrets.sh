@@ -9,13 +9,17 @@
 #   OPENROUTER_API_KEY                -> company/design-studio (image generation)
 #   LAB_IDENTITY (demo or locked)     -> keycloak/keycloak-admin, access-broker/access-broker
 #                                        and kagent-triggers/slack-bot-broker, generated here
+#   LINEAR_OAUTH_CLIENT_ID + _SECRET  -> access-broker/access-broker (optional, identity mode),
+#     with LINEAR_OAUTH_AUTHORIZE_URL, _TOKEN_URL and _REVOKE_URL when set
 #
 # A Secret whose key was removed from .env is deleted, so the matching
 # connector stops working instead of silently using an old key.
 set -euo pipefail
 # Only .env counts: a GITHUB_TOKEN or Slack token that happens to be exported
 # in your shell should not end up in the cluster.
+unset LINEAR_OAUTH_AUTHORIZE_URL LINEAR_OAUTH_TOKEN_URL LINEAR_OAUTH_REVOKE_URL
 unset SLACK_BOT_TOKEN SLACK_APP_TOKEN STRIPE_API_KEY LINEAR_API_KEY GITHUB_TOKEN LAB_IDENTITY
+unset LINEAR_OAUTH_CLIENT_ID LINEAR_OAUTH_CLIENT_SECRET
 source "$(dirname "$0")/lib.sh"
 need kubectl jq
 
@@ -41,6 +45,19 @@ drop_secret() {
     kc -n "${ns}" delete secret "${name}" >/dev/null
     log "secret ${ns}/${name} removed (its key is no longer in .env)"
   fi
+}
+
+# drop_secret_keys <namespace> <name> <key>...: removes those keys from a
+# Secret that other keys keep alive (merge_secret writes the rest).
+drop_secret_keys() {
+  local ns="$1" name="$2" key
+  shift 2
+  for key in "$@"; do
+    [[ -n "$(secret_value "${ns}" "${name}" "${key}")" ]] || continue
+    kc -n "${ns}" patch secret "${name}" --type=json \
+      -p "[{\"op\":\"remove\",\"path\":\"/data/${key}\"}]" >/dev/null
+    log "secret ${ns}/${name}: ${key} removed (it is no longer in .env)"
+  done
 }
 
 if [[ -n "${SLACK_BOT_TOKEN:-}" && -n "${SLACK_APP_TOKEN:-}" ]]; then
@@ -95,6 +112,30 @@ if identity_on; then
   merge_secret access-broker access-broker \
     "STATE_KEY=${state_key}" "VAULT_KEY=${vault_key}" "BROKER_BOT_TOKEN=${bot_token}"
   merge_secret kagent-triggers slack-bot-broker "BROKER_BOT_TOKEN=${bot_token}"
+
+  # Linear as the person (step 3): the broker registers its own OAuth client
+  # with Linear. A Linear OAuth app made by hand replaces that when both of
+  # these are in .env. Such an app uses Linear's own OAuth endpoints; the
+  # three LINEAR_OAUTH_*_URL settings override them and are copied only when
+  # set. The broker reads them at start: tilt trigger access-broker after a
+  # change.
+  linear_urls=(LINEAR_OAUTH_AUTHORIZE_URL LINEAR_OAUTH_TOKEN_URL LINEAR_OAUTH_REVOKE_URL)
+  if [[ -n "${LINEAR_OAUTH_CLIENT_ID:-}" || -n "${LINEAR_OAUTH_CLIENT_SECRET:-}" ]]; then
+    [[ -n "${LINEAR_OAUTH_CLIENT_ID:-}" && -n "${LINEAR_OAUTH_CLIENT_SECRET:-}" ]] ||
+      die "set both LINEAR_OAUTH_CLIENT_ID and LINEAR_OAUTH_CLIENT_SECRET in .env, or neither"
+    keys=("LINEAR_OAUTH_CLIENT_ID=${LINEAR_OAUTH_CLIENT_ID}" "LINEAR_OAUTH_CLIENT_SECRET=${LINEAR_OAUTH_CLIENT_SECRET}")
+    unset_urls=()
+    for var in "${linear_urls[@]}"; do
+      if [[ -n "${!var:-}" ]]; then keys+=("${var}=${!var}"); else unset_urls+=("${var}"); fi
+    done
+    merge_secret access-broker access-broker "${keys[@]}"
+    ((${#unset_urls[@]} == 0)) || drop_secret_keys access-broker access-broker "${unset_urls[@]}"
+  else
+    for var in "${linear_urls[@]}"; do
+      [[ -z "${!var:-}" ]] || log "${var} is set but not used: it needs LINEAR_OAUTH_CLIENT_ID and LINEAR_OAUTH_CLIENT_SECRET"
+    done
+    drop_secret_keys access-broker access-broker LINEAR_OAUTH_CLIENT_ID LINEAR_OAUTH_CLIENT_SECRET "${linear_urls[@]}"
+  fi
 else
   drop_secret keycloak keycloak-admin
   drop_secret access-broker access-broker

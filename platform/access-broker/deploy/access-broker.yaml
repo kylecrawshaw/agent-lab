@@ -3,10 +3,22 @@
 #
 # Secrets come from the access-broker Secret: OIDC_CLIENT_SECRET (written by
 # hack/keycloak.sh), STATE_KEY, VAULT_KEY and BROKER_BOT_TOKEN (generated once
-# by hack/secrets.sh), and optionally SLACK_BOT_EVENTS_TOKEN. A changed
+# by hack/secrets.sh), and optionally SLACK_BOT_EVENTS_TOKEN and
+# LINEAR_OAUTH_CLIENT_ID/LINEAR_OAUTH_CLIENT_SECRET (a hand-made Linear OAuth
+# app, only when Linear's dynamic registration is unusable; it then uses
+# Linear's own OAuth endpoints, https://linear.app/oauth/authorize and
+# https://api.linear.app/oauth/{token,revoke}, which LINEAR_OAUTH_AUTHORIZE_URL,
+# LINEAR_OAUTH_TOKEN_URL and LINEAR_OAUTH_REVOKE_URL can override). A changed
 # VAULT_KEY does not wipe stored sign-ins: the broker logs an error and
 # answers idp_unavailable for them until the old key is back; losing it for
-# good means a Reset (docs/identity.md) and everyone signs in again.
+# good means a Reset (docs/identity.md) and everyone signs in and connects
+# Linear again.
+#
+# Egress: from step 3 the broker calls Linear (https://mcp.linear.app, port
+# 443) for discovery, registration, token exchange and refresh, revocation,
+# and the MCP gateway's upstream calls (with a hand-made app, also
+# api.linear.app). It is the only pod that holds Linear tokens; a
+# NetworkPolicy that limits its egress must allow those hosts.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -64,6 +76,11 @@ spec:
               value: /var/lib/access-broker/broker.db
             - name: SLACK_BOT_EVENTS_URL
               value: http://slack-bot.kagent-triggers.svc.cluster.local:8080/identity/events
+            # Each person's own Linear account is reached here (read-only,
+            # like the shared-key connector). The connect redirect is
+            # PUBLIC_URL/connect/linear/callback.
+            - name: LINEAR_MCP_URL
+              value: https://mcp.linear.app/mcp/readonly
           envFrom:
             - secretRef:
                 name: access-broker

@@ -36,7 +36,7 @@ func TestSignInHappyPath(t *testing.T) {
 		t.Fatalf("callback: HTTP %d: %s", resp.StatusCode, body)
 	}
 	if !strings.Contains(resp.Header.Get("Content-Security-Policy"), "default-src 'none'") ||
-		!strings.Contains(resp.Header.Get("Content-Security-Policy"), replaceURLHash) {
+		!strings.Contains(resp.Header.Get("Content-Security-Policy"), scriptHash(replaceURL)) {
 		t.Fatal("pages must carry a CSP that admits only the address-bar script")
 	}
 	if !strings.Contains(body, "<script>"+replaceURL+"</script>") {
