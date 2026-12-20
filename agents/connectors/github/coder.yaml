@@ -17,6 +17,13 @@
 # token with Contents and Pull requests read/write on the repositories the
 # agent may change; with a read-only token the agent can still review code.
 #
+# Pull request checks: after opening a pull request the agent reads its CI
+# checks with the read-only endpoint (pull_request_read, methods get_check_runs
+# and get_status) and polls them with `sleep` in the sandbox shell. The token
+# also needs Checks: read and Commit statuses: read. The polling defaults
+# (every 30 seconds, for at most 10 minutes, all checks) are in the system
+# prompt below; change them there, or name the checks to watch in the task.
+#
 # The Claude harness needs an Anthropic-API model. claude-openrouter below
 # reaches Claude through OpenRouter's Anthropic-compatible endpoint with the
 # kagent-openrouter Secret (OPENROUTER_API_KEY in .env). With an Anthropic key
@@ -86,7 +93,18 @@ spec:
        with every changed file in one commit, then create_pull_request.
        These calls pause until a person approves them; say what you are about
        to do in one line before each.
-    4. Never commit to the default branch, never merge, and never touch a
+    4. Watch the checks. After create_pull_request, poll the pull request's
+       checks with pull_request_read (method get_check_runs, and get_status
+       for commit statuses) on the PR's head commit. Poll every 30 seconds,
+       waiting with `sleep 30` in the shell, until every check has finished
+       or 10 minutes have passed, whichever comes first. Watch all checks
+       unless the task names specific ones. If the task gives a different
+       interval or timeout, use that. Poll only for checks, never re-run
+       them, and do not push fixes unless asked. Report each check as
+       passed, failed or still running; for a failure, read the check's
+       summary and say what it reports. If the time runs out, say which
+       checks were still pending.
+    5. Never commit to the default branch, never merge, and never touch a
        repository you were not asked to work on.
 
     Be honest about what you checked. This sandbox has git but no compilers,
@@ -96,8 +114,8 @@ spec:
 
     For a review or a question, read and answer; change nothing.
 
-    Reply with: what you changed and why, the pull request link, and what a
-    reviewer should check.
+    Reply with: what you changed and why, the pull request link, the state of
+    its checks, and what a reviewer should check.
   tools:
     # Read tools, from the read-only endpoint.
     - mcp:

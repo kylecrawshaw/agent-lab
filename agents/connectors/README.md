@@ -48,7 +48,15 @@ the MCP tools.
   `requireApproval`. A run pauses at every one until you approve it in the
   kagent UI. The prompt forbids commits to the default branch and merges.
 - **The token** needs Contents and Pull requests read/write on the
-  repositories it may change. A read-only token still lets it review code.
+  repositories it may change, and Checks and Commit statuses read to see CI
+  results. A read-only token still lets it review code.
+- **Checks.** After opening a pull request, `coder` reads its checks through
+  the read-only endpoint (`pull_request_read` with `get_check_runs` and
+  `get_status`) and polls them with `sleep` in the sandbox shell. The defaults
+  are every 30 seconds for up to 10 minutes, over all checks. They live in the
+  `coder` system prompt in [`github/coder.yaml`](github/coder.yaml); a task can
+  override them ("watch only `build`, poll every 60 seconds"). It reports and
+  never re-runs checks or pushes fixes unless asked.
 - **The model** must speak the Anthropic API. `claude-openrouter` in the same
   file reaches Claude through OpenRouter's Anthropic-compatible endpoint with
   `OPENROUTER_API_KEY`; with an Anthropic key, use
