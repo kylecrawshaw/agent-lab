@@ -417,3 +417,10 @@ demo/                        crash-looping app and a sample Alertmanager payload
   unknown agent (a connector alias whose key is not set) or the gateway's error.
 - **Port-forwards drop.** Tilt restarts them; `hack/port-forward.sh` retries in
   a loop if a pod restarts underneath.
+
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+Report security issues as described in [SECURITY.md](SECURITY.md).
+
+agent-lab is licensed under the [Apache License 2.0](LICENSE).
