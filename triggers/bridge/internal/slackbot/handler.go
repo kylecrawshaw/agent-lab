@@ -50,6 +50,10 @@ type Slack interface {
 	ReplyBlocks(ctx context.Context, channel, threadTS, text, as string, blocks []slack.Block) (string, error)
 	// Ephemeral posts a message that only user can see.
 	Ephemeral(ctx context.Context, channel, user, threadTS, text string) error
+	// EphemeralBlocks posts a Block Kit message that only user can see.
+	EphemeralBlocks(ctx context.Context, channel, user, threadTS, text string, blocks []slack.Block) error
+	// UserEmail reads the email on a person's Slack profile (users:read.email).
+	UserEmail(ctx context.Context, user string) (string, error)
 	// UpdateMessage replaces a message the bot posted.
 	UpdateMessage(ctx context.Context, channel, ts, text string, blocks []slack.Block) error
 	// ReplyTurn posts an agent's answer in a thread, tagged with Slack message
@@ -127,7 +131,13 @@ type Handler struct {
 	Waits *WaitStore
 	// Task lets the bot show approval buttons for a Session that the agent it
 	// asked started on another Agent. Nil leaves those to the agent's reply.
-	Task      TaskReader
+	Task TaskReader
+	// Identity is the access broker in identity mode: a person who is not
+	// signed in gets a Sign in button and their message waits in Held. Nil
+	// outside identity mode.
+	Identity Identity
+	// Held keeps the messages that wait for a sign-in. Nil keeps them in memory.
+	Held      *HeldStore
 	BotUserID string
 	Log       *slog.Logger
 
@@ -225,6 +235,11 @@ func (h *Handler) process(ctx context.Context, in Inbound, raw string, known *th
 	}
 	if text == "" || strings.EqualFold(text, "help") {
 		h.reply(ctx, in.Channel, root, h.help(), "")
+		return
+	}
+	// In identity mode nobody reaches an agent without a sign-in; the
+	// message waits for it instead.
+	if !h.gate(ctx, in, root, heldRecord{Text: raw, Kind: heldMessage}, retryValue{Agent: agent, Text: text, User: in.User, TS: in.TS}) {
 		return
 	}
 	if !h.begin(key, agent, in.User, &in, raw) {

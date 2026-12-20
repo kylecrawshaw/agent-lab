@@ -17,7 +17,8 @@ teardown() {
 
 # A kubectl that answers just enough for keycloak.sh and secrets.sh. Every
 # call's arguments go to kubectl.calls and its stdin (if any) to kubectl.stdin.
-# Secrets listed in ${TMP}/secrets (one "ns/name" per line) exist.
+# Secrets listed in ${TMP}/secrets (one "ns/name" per line) exist, each with
+# the JSON in ${TMP}/secret.data if that file exists, else with no keys.
 stub_kubectl() {
   cat >"${TMP}/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
@@ -45,7 +46,7 @@ case "${args}" in
     ns="$(sed -E 's/.* -n ([^ ]+) .*/\1/' <<<"${args}")"
     name="$(sed -E 's/.* get secret ([^ ]+) .*/\1/' <<<"${args}")"
     grep -qxF "${ns}/${name}" "${dir}/secrets" 2>/dev/null || exit 1
-    echo '{"data":{}}'
+    cat "${dir}/secret.data" 2>/dev/null || echo '{"data":{}}'
     ;;
   *" delete secret "*) ;;
   *" create namespace "*) echo "kind: Namespace" ;;
@@ -219,6 +220,24 @@ STUB
   [ "$(grep -c '^BROKER_BOT_TOKEN=' "${TMP}/kubectl.stdin")" -eq 2 ]
   [ "$(grep '^BROKER_BOT_TOKEN=' "${TMP}/kubectl.stdin" | sort -u | wc -l)" -eq 1 ]
   ! grep -qE 'STATE_KEY|VAULT_KEY|BROKER_BOT_TOKEN=' "${TMP}/kubectl.calls"
+}
+
+@test "secrets.sh gives the broker and the bot one SLACK_BOT_EVENTS_TOKEN, generated once" {
+  stub_kubectl
+  identity_env
+  PATH="${TMP}/bin:${PATH}" run "${TMP}/hack/secrets.sh"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^SLACK_BOT_EVENTS_TOKEN=.\{20,\}' "${TMP}/kubectl.stdin")" -eq 2 ]
+  [ "$(grep '^SLACK_BOT_EVENTS_TOKEN=' "${TMP}/kubectl.stdin" | sort -u | wc -l)" -eq 1 ]
+  ! grep -q 'SLACK_BOT_EVENTS_TOKEN=' "${TMP}/kubectl.calls"
+
+  # A second run keeps the value the broker's Secret already holds.
+  printf '%s\n' keycloak/keycloak-admin access-broker/access-broker kagent-triggers/slack-bot-broker >"${TMP}/secrets"
+  printf '{"data":{"SLACK_BOT_EVENTS_TOKEN":"%s"}}\n' "$(printf 'kept-events-token' | base64)" >"${TMP}/secret.data"
+  : >"${TMP}/kubectl.stdin"
+  PATH="${TMP}/bin:${PATH}" run "${TMP}/hack/secrets.sh"
+  [ "$status" -eq 0 ]
+  [ "$(grep '^SLACK_BOT_EVENTS_TOKEN=' "${TMP}/kubectl.stdin" | sort -u)" = 'SLACK_BOT_EVENTS_TOKEN=kept-events-token' ]
 }
 
 @test "secrets.sh removes the identity Secrets when LAB_IDENTITY is unset" {

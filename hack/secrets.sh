@@ -87,6 +87,11 @@ if identity_on; then
   state_key="$(keep_or_new access-broker access-broker STATE_KEY random_key)"
   vault_key="$(keep_or_new access-broker access-broker VAULT_KEY random_key)"
   bot_token="$(keep_or_new access-broker access-broker BROKER_BOT_TOKEN random_secret)"
+  # SLACK_BOT_EVENTS_TOKEN is the bearer the broker shows the bot's
+  # POST /identity/events: one value, generated once, in both Secrets.
+  events_token="$(keep_or_new access-broker access-broker SLACK_BOT_EVENTS_TOKEN random_secret)"
+  merge_secret access-broker access-broker "SLACK_BOT_EVENTS_TOKEN=${events_token}"
+  merge_secret kagent-triggers slack-bot-broker "SLACK_BOT_EVENTS_TOKEN=${events_token}"
   merge_secret access-broker access-broker \
     "STATE_KEY=${state_key}" "VAULT_KEY=${vault_key}" "BROKER_BOT_TOKEN=${bot_token}"
   merge_secret kagent-triggers slack-bot-broker "BROKER_BOT_TOKEN=${bot_token}"

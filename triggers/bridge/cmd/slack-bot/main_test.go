@@ -3,7 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/slack-go/slack"
 	"github.com/slack-go/slack/slackevents"
@@ -99,5 +104,75 @@ func TestBrokerCredentials(t *testing.T) {
 	ft.err = errors.New("access broker /v1/token: HTTP 503")
 	if _, err = hook(ctx, "UBOB"); err == nil || errors.Is(err, a2a.ErrNoCredentials) {
 		t.Errorf("broker down: %v, want a plain error, not a sign-in", err)
+	}
+}
+
+type recordedEvents struct {
+	mu  sync.Mutex
+	got []slackbot.IdentityEvent
+}
+
+func (r *recordedEvents) IdentityEvent(_ context.Context, ev slackbot.IdentityEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.got = append(r.got, ev)
+}
+
+func (r *recordedEvents) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.got)
+}
+
+func TestIdentityEventsHandler(t *testing.T) {
+	rec := &recordedEvents{}
+	srv := httptest.NewServer(identityEventsHandler(rec, "events-secret"))
+	defer srv.Close()
+	post := func(auth, body string) int {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL, strings.NewReader(body))
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	valid := `{"type":"signed_in","slackTeam":"T1","slackUser":"U1","ref":"r1"}`
+	if code := post("", valid); code != http.StatusUnauthorized {
+		t.Errorf("no bearer: %d", code)
+	}
+	if code := post("Bearer wrong", valid); code != http.StatusUnauthorized {
+		t.Errorf("wrong bearer: %d", code)
+	}
+	big := `{"type":"signed_in","slackUser":"U1","ref":"` + strings.Repeat("x", 5000) + `"}`
+	if code := post("Bearer events-secret", big); code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized body: %d", code)
+	}
+	if code := post("Bearer events-secret", `{"type":"signed_in"}`); code != http.StatusBadRequest {
+		t.Errorf("event without a user: %d", code)
+	}
+	if code := post("Bearer events-secret", valid); code != http.StatusAccepted {
+		t.Errorf("valid event: %d", code)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for rec.count() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if rec.count() != 1 || rec.got[0].SlackUser != "U1" || rec.got[0].Ref != "r1" || rec.got[0].SlackTeam != "T1" {
+		t.Errorf("events handled = %+v, want only the valid one", rec.got)
+	}
+	// Without a token configured the bearer is optional, as for /watch.
+	open := httptest.NewServer(identityEventsHandler(rec, ""))
+	defer open.Close()
+	resp, err := http.Post(open.URL, "application/json", strings.NewReader(valid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Errorf("no token configured: %d", resp.StatusCode)
 	}
 }
