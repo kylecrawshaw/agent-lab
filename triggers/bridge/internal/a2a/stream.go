@@ -178,8 +178,8 @@ func (c *Client) stream(ctx context.Context, namespace, agent, method, id string
 	if hitl {
 		req.Header.Set("A2A-Extensions", HITLExtensionURI)
 	}
-	if c.UserID != "" {
-		req.Header.Set("X-User-Id", c.UserID)
+	if err := c.authorize(req); err != nil {
+		return err
 	}
 	hc := c.StreamHTTP
 	if hc == nil {

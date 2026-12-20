@@ -1,0 +1,45 @@
+# slack-bot with per-person identity (LAB_IDENTITY=demo or locked). The
+# Tiltfile renders this folder instead of its parent when LAB_IDENTITY is set;
+# with it unset nothing here is applied and the bot runs exactly as on main.
+#
+# - identity.yaml joins slack.yaml in the bot's ConfigMap and is laid over it
+#   (userIDMode: identity, identity.brokerURL).
+# - The bot gets the broker's address and BROKER_BOT_TOKEN, its bearer for
+#   the broker's /v1 API, from Secret slack-bot-broker (hack/secrets.sh).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+configMapGenerator:
+  - name: slack-bot-config
+    namespace: kagent-triggers
+    behavior: merge
+    files:
+      - identity.yaml
+patches:
+  - target:
+      kind: Deployment
+      name: slack-bot
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/command/-
+        value: --config-overlay=/etc/slack-bot/identity.yaml
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: slack-bot
+        namespace: kagent-triggers
+      spec:
+        template:
+          spec:
+            containers:
+              - name: bot
+                env:
+                  - name: ACCESS_BROKER_URL
+                    value: http://access-broker.access-broker.svc.cluster.local:8080
+                  - name: BROKER_BOT_TOKEN
+                    valueFrom:
+                      secretKeyRef:
+                        name: slack-bot-broker
+                        key: BROKER_BOT_TOKEN

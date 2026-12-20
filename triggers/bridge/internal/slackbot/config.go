@@ -7,6 +7,7 @@
 package slackbot
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"sort"
@@ -21,9 +22,14 @@ type Config struct {
 	GatewayURL string `json:"gatewayURL"`
 	// UserID is sent as X-User-Id. With "perSlackUser" mode each Slack user
 	// gets their own kagent user ("slack:<id>"); the default shares one user so
-	// every Slack conversation also shows up in the kagent UI.
+	// every Slack conversation also shows up in the kagent UI. With "identity"
+	// each person signs in through the access broker and is sent as their
+	// own email with their own bearer token; UserID is then only used for
+	// runs that have no Slack requester.
 	UserID     string `json:"userID"`
 	UserIDMode string `json:"userIDMode"`
+	// Identity configures userIDMode: identity.
+	Identity IdentityConfig `json:"identity"`
 	// DefaultAgent answers anything that no alias or channel rule claims.
 	DefaultAgent string `json:"defaultAgent"`
 	// Aliases route "finance: how do I ..." to an agent ("namespace/name").
@@ -66,13 +72,67 @@ type Config struct {
 	approvalExpire time.Duration
 }
 
-// LoadConfig reads and validates the file at path.
-func LoadConfig(path string) (*Config, error) {
+// IdentityConfig is where the access broker is, for userIDMode: identity.
+type IdentityConfig struct {
+	// BrokerURL is the broker's bot-facing API (POST /v1/token and friends).
+	BrokerURL string `json:"brokerURL"`
+	// Team is the Slack workspace ID. The slack-bot binary sets it from
+	// Slack's auth.test; it is not read from the file.
+	Team string `json:"-"`
+}
+
+// LoadConfig reads and validates the file at path. Each overlay, read in
+// order, is laid over it key by key (maps merge, anything else replaces), so
+// a kustomize overlay can change a few settings without copying the file.
+func LoadConfig(path string, overlays ...string) (*Config, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return ParseConfig(raw)
+	if len(overlays) == 0 {
+		return ParseConfig(raw)
+	}
+	base, err := yamlMap(raw, path)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range overlays {
+		raw, err := os.ReadFile(o)
+		if err != nil {
+			return nil, err
+		}
+		over, err := yamlMap(raw, o)
+		if err != nil {
+			return nil, err
+		}
+		mergeMaps(base, over)
+	}
+	merged, err := json.Marshal(base)
+	if err != nil {
+		return nil, err
+	}
+	return ParseConfig(merged)
+}
+
+func yamlMap(raw []byte, name string) (map[string]any, error) {
+	m := map[string]any{}
+	if err := yaml.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", name, err)
+	}
+	return m, nil
+}
+
+// mergeMaps lays over onto base: nested maps merge, other values replace.
+func mergeMaps(base, over map[string]any) {
+	for k, v := range over {
+		if om, ok := v.(map[string]any); ok {
+			if bm, ok := base[k].(map[string]any); ok {
+				mergeMaps(bm, om)
+				continue
+			}
+		}
+		base[k] = v
+	}
 }
 
 // ParseConfig validates a rule file.
@@ -92,8 +152,13 @@ func ParseConfig(raw []byte) (*Config, error) {
 	case "", "shared":
 		c.UserIDMode = "shared"
 	case "perSlackUser":
+	case "identity":
+		c.Identity.BrokerURL = strings.TrimRight(strings.TrimSpace(c.Identity.BrokerURL), "/")
+		if c.Identity.BrokerURL == "" {
+			return nil, fmt.Errorf("userIDMode identity needs identity.brokerURL")
+		}
 	default:
-		return nil, fmt.Errorf("userIDMode must be shared or perSlackUser, got %q", c.UserIDMode)
+		return nil, fmt.Errorf("userIDMode must be shared, perSlackUser or identity, got %q", c.UserIDMode)
 	}
 	if c.DefaultAgent == "" {
 		return nil, fmt.Errorf("defaultAgent is required")

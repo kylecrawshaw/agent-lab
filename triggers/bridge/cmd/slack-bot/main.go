@@ -10,6 +10,11 @@
 //	SLACK_APPROVAL_FALLBACK_CHANNEL  channel ID the approval is posted to
 //	SLACK_APPROVAL_FALLBACK_OWNER    Slack user ID, the only one who may decide it
 //
+// With userIDMode: identity (LAB_IDENTITY), for the access broker:
+//
+//	ACCESS_BROKER_URL  the broker's address (overrides identity.brokerURL)
+//	BROKER_BOT_TOKEN   bearer the bot presents to the broker's /v1 API
+//
 // See triggers/slack/README.md for creating the Slack app from its manifest.
 package main
 
@@ -33,6 +38,7 @@ import (
 	"github.com/slack-go/slack/socketmode"
 
 	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/a2a"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/identity"
 	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/slackbot"
 )
 
@@ -223,11 +229,16 @@ func (s slackAPI) React(ctx context.Context, channel, ts, emoji string, add bool
 
 func main() {
 	configPath := flag.String("config", "/etc/slack-bot/slack.yaml", "slack-bot config")
+	configOverlay := flag.String("config-overlay", "", "optional file laid over --config, key by key (the identity overlay sets userIDMode with it)")
 	health := flag.String("health", ":8080", "health endpoint address")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel(os.Getenv("LOG_LEVEL"))}))
 
-	cfg, err := slackbot.LoadConfig(*configPath)
+	var overlays []string
+	if *configOverlay != "" {
+		overlays = append(overlays, *configOverlay)
+	}
+	cfg, err := slackbot.LoadConfig(*configPath, overlays...)
 	if err != nil {
 		log.Error("load config", "error", err)
 		os.Exit(1)
@@ -252,6 +263,22 @@ func main() {
 	// Unary calls get a timeout; streams follow the run for as long as it
 	// lasts, and pick it up again if the connection drops.
 	client := &a2a.Client{GatewayURL: cfg.GatewayURL, HTTP: &http.Client{Timeout: 15 * time.Minute}, StreamHTTP: &http.Client{}}
+	// In identity mode every A2A request asks the access broker for the
+	// person's token; runs with no Slack requester keep the shared user.
+	if cfg.UserIDMode == "identity" {
+		cfg.Identity.Team = auth.TeamID
+		if u := strings.TrimSpace(os.Getenv("ACCESS_BROKER_URL")); u != "" {
+			cfg.Identity.BrokerURL = strings.TrimRight(u, "/")
+		}
+		botBearer := strings.TrimSpace(os.Getenv("BROKER_BOT_TOKEN"))
+		if botBearer == "" {
+			log.Error("userIDMode identity needs BROKER_BOT_TOKEN")
+			os.Exit(1)
+		}
+		broker := &identity.Client{BaseURL: cfg.Identity.BrokerURL, BotToken: botBearer, HTTP: &http.Client{Timeout: 10 * time.Second}}
+		client.Credentials = brokerCredentials(broker, auth.TeamID, cfg.UserID)
+		log.Info("identity mode: people sign in through the access broker", "broker", cfg.Identity.BrokerURL)
+	}
 	h := &slackbot.Handler{
 		Config:    cfg,
 		Slack:     slackAPI{api: api, team: auth.TeamID},
@@ -394,6 +421,36 @@ func main() {
 	if err := sm.RunContext(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("socket mode", "error", err)
 		os.Exit(1)
+	}
+}
+
+// tokenSource is the part of the broker client the credentials hook uses.
+type tokenSource interface {
+	Token(ctx context.Context, team, user string) (identity.Token, error)
+}
+
+// brokerCredentials is the a2a client's credentials hook in identity mode.
+// The subject is a bare Slack user ID (see Handler.userID); it becomes the
+// person's email and bearer token. The shared user (runs with no Slack
+// requester, hand-offs) is sent as X-User-Id with no bearer, as before. A
+// person who is not signed in comes back as a2a.ErrNoCredentials wrapping
+// identity.ErrNotSignedIn.
+func brokerCredentials(broker tokenSource, team, shared string) func(context.Context, string) (a2a.Credentials, error) {
+	return func(ctx context.Context, subject string) (a2a.Credentials, error) {
+		if subject == "" || subject == shared {
+			return a2a.Credentials{UserID: shared}, nil
+		}
+		tok, err := broker.Token(ctx, team, subject)
+		if err != nil {
+			if _, ok := identity.IsNotSignedIn(err); ok {
+				return a2a.Credentials{}, fmt.Errorf("%w: %w", a2a.ErrNoCredentials, err)
+			}
+			return a2a.Credentials{}, err
+		}
+		if tok.Email == "" || tok.Access == "" {
+			return a2a.Credentials{}, errors.New("access broker: token without an email")
+		}
+		return a2a.Credentials{UserID: tok.Email, Bearer: tok.Access}, nil
 	}
 }
 

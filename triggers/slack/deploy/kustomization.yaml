@@ -1,9 +1,7 @@
+# slack-bot as on main. The manifests live in base/ so that identity/, the
+# LAB_IDENTITY variant, can build on them: kustomize refuses an overlay that
+# names a folder containing itself.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - slack-bot.yaml
-configMapGenerator:
-  - name: slack-bot-config
-    namespace: kagent-triggers
-    files:
-      - slack.yaml
+  - base
