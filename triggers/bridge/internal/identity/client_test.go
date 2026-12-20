@@ -255,7 +255,7 @@ func TestClaimMissing(t *testing.T) {
 	}
 }
 
-func TestConnections(t *testing.T) {
+func TestConnectionsAndDisconnect(t *testing.T) {
 	c, fb := setup(t)
 	fb.connected = map[string]string{"UALICE": "2026-12-19T15:04:05Z"}
 	ctx := context.Background()
@@ -271,6 +271,16 @@ func TestConnections(t *testing.T) {
 	}
 	if fb.requests[0] != "GET /v1/users/T1/UALICE/connections" {
 		t.Errorf("request = %s", fb.requests[0])
+	}
+	if err := c.Disconnect(ctx, "T1", "UALICE", "linear"); err != nil {
+		t.Fatal(err)
+	}
+	if fb.requests[1] != "DELETE /v1/users/T1/UALICE/connections/linear" || fb.auth[1] != "Bearer bot-secret" {
+		t.Errorf("request = %s %q", fb.requests[1], fb.auth[1])
+	}
+	conns, err = c.Connections(ctx, "T1", "UALICE")
+	if err != nil || conns.Vendors[0].Connected || !conns.Vendors[0].ConnectedAt.IsZero() {
+		t.Errorf("after Disconnect: %+v, %v", conns, err)
 	}
 	// Someone the broker has not signed in reads as not signed in.
 	conns, err = c.Connections(ctx, "T1", "UBOB")

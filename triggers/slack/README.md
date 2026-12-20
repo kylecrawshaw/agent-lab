@@ -330,6 +330,50 @@ account you are using.
 
 Without `LAB_IDENTITY` none of this is deployed and the bot behaves as above.
 
+### Connected accounts (Linear)
+
+Some agents reach a vendor as the person who asked: in identity mode with
+`LINEAR_PER_USER` set, `project-coordinator`'s Linear tools go through the
+access broker, which calls Linear with that person's own Linear account. Each
+person connects their account once.
+
+- **Connect after an answer.** When a run needed Linear and the person has not
+  connected it, the broker records that. After posting the answer the bot asks
+  the broker what the turn was missing (`POST /v1/users/{team}/{user}/missing/claim`,
+  since the turn started) and sends the person, only them: "This answer didn't
+  use Linear because your Linear account isn't connected." with a **Connect
+  Linear** button. The button appears because the broker recorded the miss,
+  never because of the model's wording. The link works once and lasts 10
+  minutes. A run that needed Linear only after an approval or an answer
+  resumed it gets the same offer once the resumed answer is posted (claimed
+  since the resume started), with Connect only: there is no question of
+  theirs to run again, so they ask again once connected.
+- **Run again.** The connect page shows which company account the Linear
+  account is linked to. After they approve in Linear, the broker tells the bot
+  (`vendor_connected` on `POST /identity/events`), the bot confirms it with
+  the broker, and posts **Linear is connected.** with **Run again**. Run again
+  sends the same question to the same agent, in the same thread and Session,
+  with a message ID of its own (kagent 1.1.0 would otherwise return the first
+  run's task). It works once, only for the person who asked, and for an hour
+  after the answer; after that it asks them to ask again.
+- **`/agents connections`** shows whether you are signed in and as whom, and
+  each vendor: connected (since when, which scopes) with **Disconnect**, or
+  not connected with **Connect**. **Sign out** asks for confirmation, then
+  ends your company sign-in and disconnects every vendor. The list is only
+  yours: nobody else can use its buttons.
+- **`/agents connect linear`** gives you a Connect link before you ask
+  anything.
+- **`/agents signout`** signs you out at once (company sign-in and every
+  vendor). The bot also forgets the messages it was holding for you and your
+  thread Sessions, so your next message asks you to sign in.
+- Disconnecting, revoking the app in Linear's own settings (the broker sees
+  Linear refuse the token) and signing out all lead back to **Connect Linear**
+  on the next question that needs it.
+
+The usage hint for these is in [`manifest.yaml`](manifest.yaml); run
+`make slack-app` to push it. Without `LAB_IDENTITY` there are no
+subcommands: `/agents`, with or without text, opens the agent menu.
+
 ## Configure routing
 
 [`deploy/base/slack.yaml`](deploy/base/slack.yaml) is the whole configuration. Saving it
@@ -431,3 +475,10 @@ Checklist for that first run:
 - Make a turn fail (stop the model key for a moment), then press Retry twice:
   each press runs the question again, and the bot log shows three different
   message IDs.
+- Identity mode with `LINEAR_PER_USER`: as Bob, `projects: which of my Mobile
+  issues are late?` shows the answer and an only-you **Connect Linear**;
+  approve in Linear, press **Run again**, and the answer lists Bob's issues
+  (the bot log shows a new message ID). Then `/agents connections`, press
+  Disconnect, ask again: Connect returns. `/agents signout`: the next message
+  asks for Sign in. Slack showing an only-you URL button inside a thread, and
+  the list being replaced in place after Disconnect, are spike S6 items.

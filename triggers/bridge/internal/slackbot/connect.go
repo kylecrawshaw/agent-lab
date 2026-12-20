@@ -25,6 +25,11 @@ type Vendors interface {
 	ConnectLink(ctx context.Context, slackUser, vendor, ref string) (string, error)
 	// Connections reads the person's sign-in and vendor connections.
 	Connections(ctx context.Context, slackUser string) (identity.Connections, error)
+	// Disconnect removes one vendor connection (revoked at the vendor when
+	// it can be).
+	Disconnect(ctx context.Context, slackUser, vendor string) error
+	// SignOut ends the person's sign-in and deletes every vendor token of theirs.
+	SignOut(ctx context.Context, slackUser string) error
 }
 
 // EventVendorConnected is sent by the broker after a person connected a

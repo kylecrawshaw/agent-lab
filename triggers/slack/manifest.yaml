@@ -27,6 +27,9 @@ features:
   slash_commands:
     - command: /agents
       description: Pick an agent and start a thread with it
+      # The subcommands manage a person's sign-in and connected accounts
+      # (LAB_IDENTITY); without it /agents opens the agent menu whatever follows.
+      usage_hint: "[connections | connect linear | signout]"
       should_escape: false
 oauth_config:
   scopes:
