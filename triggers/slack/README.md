@@ -278,9 +278,14 @@ the thread so far (the last 30 messages, at most 6,000 characters, without
 the bot's status messages) and tells him, only him: "You're joining <@alice>'s thread. I've given the agent the thread so
 far; your answers use your own access." `new` starts over only the Session of
 whoever typed it. Work the concierge hands to another agent (`code:` to
-`coder`) still runs as the shared `userID` until step 2, because the
-concierge's `kagent-agents` server sends no identity; its approvals are read
-and decided as that user.
+`coder`): the concierge's `kagent-agents` server calls kagent through the
+proxy and passes the person's token on (`agents/company/identity`). kagent in
+`insecure` mode still files the child Session under its default user, since
+the runtime sends no `X-User-Id`, so the bot reads and decides hand-offs as
+the shared `userID`. Where kagent takes the owner from the token, setting
+`identity.handoffAsRequester: true` makes the bot read that Session and send
+its approvals and answers with the requester's own token, so their sign-in
+must still be valid when someone clicks.
 
 **Runs nobody in Slack started.** The trigger bridge sends kagent a token of
 its Kubernetes ServiceAccount (audience `kagent-invocation`) instead of a

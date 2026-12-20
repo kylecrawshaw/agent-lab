@@ -274,6 +274,48 @@ bot and `hack/invoke.sh` to call the controller directly
 for the network policy to admit only the bot and trigger-bridge pods; the
 proxy then guards the UI and `/mcp` only.
 
+## Hand-offs
+
+The concierge hands a request to another Agent (for example `code:` to
+`coder`) with the `invoke_agent` tool of the `kagent-agents` MCP server, which
+is kagent's own API. On main that server is
+`http://kagent-controller.kagent.svc.cluster.local:8083/mcp` and the call
+carries no identity, so the child Session belongs to kagent's default user,
+`admin@kagent.dev`. With `LAB_IDENTITY` set, the `agents/company/identity`
+component changes three things on it:
+
+- `url` is oauth2-proxy's `/mcp`
+  (`http://kagent-oauth2-proxy.kagent.svc.cluster.local:4180/mcp`), so the
+  call from the concierge's sandbox passes the proxy's signature check like
+  any other request with a person's token;
+- `tokenPassthrough: true`, so the concierge's runtime sends the person's
+  token from the incoming request on that call;
+- `kagent.dev/discovery: disabled`, because the controller's own tool
+  discovery has no person's token; the concierge names its two tools.
+
+**Who owns the child Session.** kagent makes the child Session for whoever
+called `invoke_agent`. With `LAB_IDENTITY=locked`, kagent takes that from the
+token, so the child belongs to the person who asked, and the Slack bot reads
+it and shows its approvals with that person's token. In demo mode kagent is
+still `insecure` and takes the caller from `X-User-Id`, which the runtime does
+not send on this call, so the child still belongs to `admin@kagent.dev`; only
+the token check at the proxy is new. `make smoke-auth` checks whichever
+applies: it asks the concierge, as Alice, to hand `Reply with the single word
+probe-ok.` to `coder` (when `GITHUB_TOKEN` is in `.env`) or to the
+`handoff-probe` Agent it applies, then reads the child's task through the
+proxy, as Alice in locked mode and as the default user in demo mode.
+
+**What it costs.** A run that reaches the concierge without a person's token
+(`make ask` without `INVOKE_AS`, a webhook run of the concierge) cannot hand
+off in this mode. The child's runtime also receives the person's token, as any
+agent reached with one does; `coder` runs on the Claude harness and does not
+use it.
+
+**Check it in Slack.** With the GitHub connector on, ask `code: review the
+README in <owner>/<repo>` as Alice; the request reaches `coder`, and its
+approval buttons appear in the thread and work. That has not been run on the
+lab yet (spike S5).
+
 ## One issuer for the browser and the cluster
 
 People's browsers reach Keycloak at `localhost:8094` through Tilt's

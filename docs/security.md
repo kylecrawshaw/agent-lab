@@ -185,8 +185,11 @@ the access broker ([identity.md](identity.md)).
   open as described above; their runs carry the bridge's ServiceAccount
   token, not a person's, so they get no handbook tools.
 - **Hand-offs.** When the concierge hands a request to another agent over
-  `kagent-agents`, the child Session belongs to the shared identity
-  `admin@kagent.dev`, as before.
+  `kagent-agents`, the call now goes through oauth2-proxy with the person's
+  token ([identity.md](identity.md#hand-offs)), but in demo mode kagent
+  still takes the caller from `X-User-Id`, which that call does not carry, so
+  the child Session belongs to the shared identity `admin@kagent.dev` until
+  `LAB_IDENTITY=locked`.
 - **Tokens in flight.** A person's access token (15 minutes) travels from the
   broker to the bot to kagent to company-kb over plain HTTP inside the
   cluster. Anyone who can read that traffic, or a compromised agent runtime,

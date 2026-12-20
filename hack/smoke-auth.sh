@@ -19,6 +19,9 @@
 # only when tokens are short-lived: hack/keycloak.sh --access-ttl 120 first,
 # and plain hack/keycloak.sh afterwards.
 set -euo pipefail
+# Only .env turns the GitHub connector on (as in the Tiltfile), so a
+# GITHUB_TOKEN exported in your shell does not pick the hand-off target.
+unset GITHUB_TOKEN
 source "$(dirname "$0")/lib.sh"
 
 identity_on || die "LAB_IDENTITY is not set in .env; this test needs per-person identity (docs/identity.md)"
@@ -59,11 +62,13 @@ b64url() { base64 | tr -d '\n=' | tr '/+' '_-'; }
 # that no token is visible in ps. In demo mode kagent still runs insecure and
 # takes the user from X-User-Id, so a person's request carries their email
 # there too, as the Slack bot's does.
+# With shared=1 set, a demo-mode request leaves X-User-Id out, so kagent
+# takes it as its default user.
 headers() {
   printf '%s\n' 'Content-Type: application/json' 'A2A-Version: 1.0'
   [[ "$1" == - ]] && return 0
   printf 'Authorization: Bearer %s\n' "$1"
-  if [[ "${LAB_IDENTITY}" != locked ]]; then
+  if [[ "${LAB_IDENTITY}" != locked && -z "${shared:-}" ]]; then
     printf 'X-User-Id: %s\n' "$(claim "$1" email)"
   fi
 }
@@ -89,6 +94,25 @@ message() { # message <method> <text>: a JSON-RPC A2A message with a fresh ID
 ask() { send "$1" "/agents/${ns}/$2" "$(message SendMessage "$3")" >"${work}/status"; }
 status() { cat "${work}/status"; }
 body() { cat "${work}/body" 2>/dev/null || true; }
+
+# get_task <token> <agent> <task-id>: A2A GetTask through the proxy. kagent
+# answers only the owner of the task's Session.
+get_task() {
+  send "$1" "/agents/${ns}/$2" "$(jq -nc --arg t "$3" '{jsonrpc: "2.0", id: "smoke-get", method: "GetTask", params: {id: $t}}')" >"${work}/status"
+}
+readable() {
+  if [[ "$(status)" == 200 ]] && jq -e '(.result.id // .result.task.id) and (.error | not)' "${work}/body" >/dev/null 2>&1; then
+    return 0
+  fi
+  detail="HTTP $(status): $(body | head -c 300)"
+  return 1
+}
+
+# id_after <file> <key>: the first ID-like value after "<key>" in a JSON
+# answer, whether the tool output it sits in is an object or an escaped string.
+id_after() {
+  grep -oE "$2[^A-Za-z0-9-]{1,8}[A-Za-z0-9][A-Za-z0-9-]{7,}" "$1" | head -n1 | sed -E 's/.*[^A-Za-z0-9-]//' || true
+}
 
 # A refusal at the proxy: 401 for API callers, or a redirect or 403 to the
 # login page, depending on what the request accepts.
@@ -272,6 +296,40 @@ else
   check "a stream survives a ${long}-second tool call" completed "${work}/long"
   check "the long call's output came back" contains "${work}/long" smoke-long-done
   check "the long stream stayed open for the whole call" lasted_at_least "${work}/long" "${long}"
+fi
+
+# --- hand-off ---------------------------------------------------------------
+
+# The concierge hands a request to another Agent with invoke_agent over
+# kagent-agents, which goes through the proxy with alice's token
+# (agents/company/identity). coder when the GitHub connector is on, as in
+# Slack; otherwise the probe.
+echo "hand-off"
+target=handoff-probe
+[[ -z "${GITHUB_TOKEN:-}" ]] || target=coder
+if [[ "${target}" == handoff-probe && -z "${probe_ready}" ]]; then
+  skip "the concierge hands off to ${target} as alice" "no probe Agent"
+else
+  ask "${alice}" concierge "Use the invoke_agent tool to start a new Session with the agent named ${target} in namespace ${ns}, with the message: Reply with the single word probe-ok. Then reply with the session_id and task_id that invoke_agent returned, and the agent's answer."
+  cp "${work}/body" "${work}/handoff"
+  check "the concierge answers alice's hand-off request" answered
+  concierge_context="$(jq -r '.result.task.contextId // empty' "${work}/handoff" 2>/dev/null || true)"
+  child_session="$(id_after "${work}/handoff" session_id)"
+  child_task="$(id_after "${work}/handoff" task_id)"
+  detail="no session_id and task_id from invoke_agent in the concierge's task"
+  check "invoke_agent started a Session of ${target}" test -n "${child_session}" -a -n "${child_task}" -a "${child_session}" != "${concierge_context}"
+  if [[ -n "${child_task}" ]]; then
+    if [[ "${LAB_IDENTITY}" == locked ]]; then
+      get_task "${alice}" "${target}" "${child_task}"
+      check "alice can read the hand-off's task: the child Session is hers" readable
+    else
+      # Demo mode: kagent is still insecure and takes the owner from
+      # X-User-Id, which the concierge's runtime does not send on its
+      # invoke_agent call, so the child belongs to the default user.
+      shared=1 get_task "${alice}" "${target}" "${child_task}"
+      check "the hand-off's task belongs to the shared identity (demo mode; alice's from locked)" readable
+    fi
+  fi
 fi
 
 echo

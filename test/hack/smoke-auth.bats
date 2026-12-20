@@ -24,8 +24,10 @@ teardown() {
 # Tokens are "hdr.<payload>.sig-<user>". The proxy accepts a bearer whose
 # signature is sig-alice or sig-bob and whose exp has not passed; with
 # STUB_OPEN=1 it lets everything through. Each request's headers go to
-# curl.headers. STUB_OWNER (default alice) owns every task: a GetTask by
-# anyone else is answered with an error.
+# curl.headers. The caller is X-User-Id's name when the request has one;
+# otherwise the token's person in locked mode and "admin" in demo mode, as in
+# kagent. STUB_OWNER (default: admin in demo mode, alice in locked) owns
+# every task: a GetTask by anyone else is answered with an error.
 stub_curl() {
   cat >"${TMP}/bin/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -70,6 +72,13 @@ if [[ -z "${user}" && -z "${STUB_OPEN:-}" ]]; then
   [[ -z "${stream}" ]] && printf 401
   exit 0
 fi
+caller="$(sed -nE 's/^X-User-Id: ([^@]*)@.*$/\1/p' <<<"${headers}")"
+if [[ -z "${caller}" ]]; then
+  caller=admin
+  [[ "${LAB_IDENTITY}" != locked ]] || caller="${user}"
+fi
+owner="${STUB_OWNER:-admin}"
+[[ -n "${STUB_OWNER:-}" || "${LAB_IDENTITY}" != locked ]] || owner=alice
 method="$(jq -r .method <<<"${body}")"
 text="$(jq -r '.params.message.parts[0].text // empty' <<<"${body}")"
 if [[ -n "${stream}" ]]; then
@@ -82,7 +91,7 @@ if [[ -n "${stream}" ]]; then
 fi
 case "${method}" in
   GetTask)
-    if [[ "${user}" == "${STUB_OWNER:-alice}" ]]; then
+    if [[ "${caller}" == "${owner}" ]]; then
       jq -n '{jsonrpc: "2.0", id: "1", result: {id: "t-1", contextId: "c-1", status: {state: "TASK_STATE_COMPLETED"}}}'
     else
       jq -n '{jsonrpc: "2.0", id: "1", error: {code: -32001, message: "task not found"}}'
@@ -191,4 +200,27 @@ smoke() {
 @test "smoke-auth.sh waits for a short-lived token to expire and sees it refused" {
   smoke SMOKE_QUICK= STUB_TTL=2 SMOKE_LONG_SECONDS=0 SMOKE_EXPIRY_WAIT=5
   [[ "$output" == *"ok"*"an expired token is refused"* ]]
+}
+
+@test "smoke-auth.sh hands off to the probe and reads the child as the shared identity in demo mode" {
+  smoke SMOKE_QUICK=1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok"*"invoke_agent started a Session of handoff-probe"* ]]
+  [[ "$output" == *"ok"*"the hand-off's task belongs to the shared identity"* ]]
+  grep -q '/agents/kagent/concierge$' "${TMP}/curl.urls"
+  grep -q '/agents/kagent/handoff-probe$' "${TMP}/curl.urls"
+}
+
+@test "smoke-auth.sh hands off to coder when the GitHub connector is on" {
+  echo 'GITHUB_TOKEN=ghp_test' >>"${TMP}/.env"
+  smoke SMOKE_QUICK=1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok"*"invoke_agent started a Session of coder"* ]]
+  grep -q '/agents/kagent/coder$' "${TMP}/curl.urls"
+}
+
+@test "smoke-auth.sh fails when the hand-off belongs to someone else" {
+  smoke SMOKE_QUICK=1 STUB_OWNER=bob
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL"*"the hand-off's task belongs to the shared identity"* ]]
 }

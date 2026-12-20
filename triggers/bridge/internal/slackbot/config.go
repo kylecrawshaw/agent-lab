@@ -26,7 +26,8 @@ type Config struct {
 	// every Slack conversation also shows up in the kagent UI. With "identity"
 	// each person signs in through the access broker and is sent as their
 	// own email with their own bearer token; UserID is then only used for
-	// hand-offs (see runAs) and, when the bot has no ServiceAccount token
+	// hand-offs without identity.handoffAsRequester (see runAs) and, when
+	// the bot has no ServiceAccount token
 	// (KAGENT_SA_TOKEN_FILE), for runs that have no Slack requester.
 	UserID     string `json:"userID"`
 	UserIDMode string `json:"userIDMode"`
@@ -84,6 +85,13 @@ type IdentityConfig struct {
 	// as the shared user, keep going to gatewayURL, because the proxy
 	// accepts only Keycloak tokens.
 	GatewayURL string `json:"gatewayURL"`
+	// HandoffAsRequester reads and decides a Session that the thread's agent
+	// started on another Agent (invoke_agent) as the person who asked,
+	// instead of as the shared user. Set it only where kagent takes the
+	// child Session's owner from the token the concierge's kagent-agents
+	// server passes through the proxy (trusted-proxy); kagent in insecure
+	// mode files the child under its default user.
+	HandoffAsRequester bool `json:"handoffAsRequester"`
 	// Team is the Slack workspace ID. The slack-bot binary sets it from
 	// Slack's auth.test; it is not read from the file.
 	Team string `json:"-"`

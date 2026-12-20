@@ -15,6 +15,15 @@
 #
 # Every agent that binds company-kb runs on the kagent-default harness; the
 # Claude and Codex harnesses reject tokenPassthrough.
+#
+# kagent-agents (the concierge's invoke_agent and get_session) goes through
+# oauth2-proxy with the person's token instead of straight to the
+# controller, so the token is checked before kagent sees it and, once kagent
+# runs trusted-proxy (LAB_IDENTITY=locked), the hand-off Session belongs to
+# the person. Same passthrough and discovery settings as company-kb, for the
+# same reasons; a run without a token (make ask, a webhook run of the
+# concierge) cannot hand off in this mode. The concierge is on
+# kagent-default too.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 patches:
@@ -29,4 +38,17 @@ patches:
         labels:
           kagent.dev/discovery: disabled
       spec:
+        tokenPassthrough: true
+  - target:
+      kind: RemoteMCPServer
+      name: kagent-agents
+    patch: |-
+      apiVersion: api.kagent.dev/v1alpha3
+      kind: RemoteMCPServer
+      metadata:
+        name: kagent-agents
+        labels:
+          kagent.dev/discovery: disabled
+      spec:
+        url: http://kagent-oauth2-proxy.kagent.svc.cluster.local:4180/mcp
         tokenPassthrough: true
