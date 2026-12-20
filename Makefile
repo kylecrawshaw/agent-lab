@@ -65,6 +65,12 @@ openrouter: ## Send PROMPT straight to OpenRouter (no cluster), e.g. make openro
 skills: ## Re-pin the skills library digest after editing skills/ (no push; Tilt pushes)
 	hack/skills-publish.sh --no-push
 
+.PHONY: skills-check
+skills-check: ## Fail if skills/ and agents/skills-library/skills-digest.yaml disagree
+	@tmp=$$(mktemp) && trap 'rm -f $$tmp' EXIT && \
+	  (cd tools/skillpack && go run . --dir ../../skills/acme --ref localhost:5000/skills/acme --write $$tmp) && \
+	  cmp -s $$tmp agents/skills-library/skills-digest.yaml || { echo "skills digest is stale: run make skills and commit agents/skills-library/skills-digest.yaml"; exit 1; }
+
 .PHONY: slack-app
 slack-app: ## Create the Slack app with the Slack CLI (interactive); run again to push manifest changes
 	hack/slack-app.sh
@@ -89,12 +95,13 @@ demo-clean: ## Remove the demo app
 demo-alert: ## Post demo/alert.json to the bridge's Alertmanager-style webhook
 	curl -sS --fail-with-body -H 'Content-Type: application/json' --data @demo/alert.json localhost:$(BRIDGE_PORT)/webhooks/alert | jq .
 
+# Every directory with a go.mod; CI discovers them the same way.
+GO_MODULES := $(patsubst ./%/go.mod,%,$(shell find . -name go.mod -not -path ./.git/\* | sort))
+
 .PHONY: test
-test: ## Go tests, shellcheck, the skills digest check, and kustomize renders
-	cd triggers/bridge && go test -race ./... && go vet ./...
-	cd company/mcp-kb && go test -race ./... && go vet ./...
-	cd company/mcp-studio && go test -race ./... && go vet ./...
-	cd tools/skillpack && go test ./... && go vet ./...
+test: ## Go tests, shellcheck, the skills digest check, and kustomize renders (what CI runs)
+	for m in $(GO_MODULES); do (cd $$m && go test -race ./... && go vet ./...) || exit 1; done
+	@$(MAKE) --no-print-directory skills-check
 	@if command -v shellcheck >/dev/null; then shellcheck -x -P hack hack/*.sh; else echo "shellcheck not installed; skipped"; fi
 	kubectl kustomize agents >/dev/null
 	kubectl kustomize triggers/bridge/deploy >/dev/null
