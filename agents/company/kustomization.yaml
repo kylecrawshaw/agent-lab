@@ -1,7 +1,9 @@
 # Internal agents for teams beyond engineering: People Ops, Finance, IT,
 # Marketing, and a concierge that routes between them (the Slack default).
 #
-# Every agent here works with no credentials beyond the model key: knowledge
+# The concierge and the four handbook agents run on Claude Haiku 5.5 through
+# OpenRouter (model-haiku.yaml), so they need OPENROUTER_API_KEY in .env; the
+# brand designer uses the default model. Beyond that, no credentials: knowledge
 # comes from the company-kb MCP server (company/) and know-how from the Acme
 # skills library (skills/acme), mounted from an OCI image. Agents that need a
 # SaaS account (Stripe, Linear, GitHub) live in agents/connectors/ and are
@@ -10,6 +12,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: kagent
 resources:
+  - model-haiku.yaml
   - company-kb-mcp.yaml
   - design-studio-mcp.yaml
   - people-ops.yaml

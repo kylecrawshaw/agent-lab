@@ -1,0 +1,23 @@
+# The model for the concierge and the four company agents that answer from the
+# handbook: Claude Haiku 5.5 through OpenRouter. It costs a tenth of Haiku 4.5
+# ($0.10 / $0.50 per million input / output tokens on OpenRouter in Dec 2026)
+# and handles their short tool loops well. Agents that drive SaaS connectors or
+# write code stay on the default model (Claude Sonnet 5.5 with
+# MODEL_PROVIDER=OpenRouter); brand-designer stays there too.
+#
+# This is the OpenAI provider pointed at OpenRouter, with the kagent-openrouter
+# Secret (OPENROUTER_API_KEY in .env). It uses Chat Completions, kagent's
+# default format: kagent's docs say native tool use isn't supported yet on the
+# Responses API. Swap the slug to try another model on all five agents, for
+# example z-ai/glm-5.3-flash or deepseek/deepseek-v4.1-flash.
+apiVersion: api.kagent.dev/v1alpha3
+kind: ModelConfig
+metadata:
+  name: company-haiku
+spec:
+  provider: OpenAI
+  model: anthropic/claude-haiku-5.5
+  apiKeySecret: kagent-openrouter
+  apiKeySecretKey: OPENROUTER_API_KEY
+  openAI:
+    baseUrl: https://openrouter.ai/api/v1

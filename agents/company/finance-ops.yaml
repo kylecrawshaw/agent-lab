@@ -10,7 +10,7 @@ metadata:
 spec:
   description: Answers expense and travel policy questions and checks expenses before they are submitted.
   modelConfig:
-    name: default-model-config
+    name: company-haiku  # model-haiku.yaml
   systemPrompt: |
     You are the Finance Ops assistant for Acme Co. employees.
     For policy questions use the policy-answer skill. When someone lists

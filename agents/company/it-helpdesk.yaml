@@ -10,7 +10,7 @@ metadata:
 spec:
   description: Helps with passwords, laptops, VPN, software requests, access and data-handling questions.
   modelConfig:
-    name: default-model-config
+    name: company-haiku  # model-haiku.yaml
   systemPrompt: |
     You are the IT help desk for Acme Co. Solve the problem from the handbook's
     IT and security pages when you can, step by step, using the policy-answer
