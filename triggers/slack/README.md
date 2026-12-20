@@ -127,8 +127,8 @@ a tool or an MCP server: the bot lists whatever kagent reports.
   `SLACK_APPROVAL_FALLBACK_CHANNEL` and only `SLACK_APPROVAL_FALLBACK_OWNER` (a
   Slack user ID) may decide it; `approvers` do not apply. Set both in the `env` of
   [`deploy/slack-bot.yaml`](deploy/slack-bot.yaml). With either unset such a
-  pause is only logged. Nothing in this repo calls `PresentUnowned` yet: the
-  trigger bridge does not post to Slack today.
+  pause is only logged. The trigger bridge hands its runs to the bot, see
+  [Files, long answers and starting over](#files-long-answers-and-starting-over).
 - A rejection tells the agent "Rejected in Slack by <user ID>", so it can say so.
 - **Work handed to another agent.** The concierge starts `coder` as a separate
   agent with the kagent API's `invoke_agent` tool, so when `coder` pauses the
@@ -197,6 +197,28 @@ thread never sits silent:
   sent it. A busy Session (`KAGENT_SEND_NOT_ACCEPTED`) is retried quietly for
   up to two minutes first.
 
+### Files, long answers and starting over
+
+- **Files in.** Files shared with a message (CSV, JSON, YAML, Markdown,
+  text, HTML, images, PDF and Office documents, the same types the kagent UI
+  accepts, up to 5 files of 10 MB each) go to the agent as A2A file parts.
+  Anything else is left out, and only the sender is told which file and why.
+- **Long answers.** An answer over 3,500 characters is split into several
+  messages at paragraph breaks, keeping code blocks closed. Over 12,000, the
+  start is shown and the whole answer is attached as a Markdown file.
+- **Files out.** Files in an agent's artifacts are uploaded to the thread;
+  links to files are listed under the answer.
+- **Start over.** Typing `new` (or `reset`) in a thread starts a fresh
+  kagent Session with the same agent, and stays that way after a restart.
+- **`/agents`.** Shows a menu of the agents the bot routes to. Picking one
+  posts a message to reply under, and that thread talks to that agent.
+- **Runs that webhooks and Events start.** The trigger bridge hands each
+  run that is still going to the bot (`POST /watch` on the `slack-bot`
+  Service, `SLACK_BOT_WATCH_URL` in the bridge). When such a run pauses, its
+  approval or question is posted to `SLACK_APPROVAL_FALLBACK_CHANNEL` for
+  `SLACK_APPROVAL_FALLBACK_OWNER`. Set `SLACK_BOT_WATCH_TOKEN` on both to
+  require a shared token.
+
 ## Configure routing
 
 [`deploy/slack.yaml`](deploy/slack.yaml) is the whole configuration. Saving it
@@ -255,8 +277,24 @@ rolls the bot.
 
 ## Not tested here
 
-The unit tests run the handler against a fake Slack and a real A2A server
-(a2a-go). The Socket Mode connection itself was not run against Slack while
-building this, so the first real run is the test of the manifest and scopes.
-The approval buttons, reminder, timeout and fallback were written without a Go toolchain, so they have not been
-compiled, and have not met a real kagent pause or a real Slack click.
+The unit tests (`go test -race ./...` in `triggers/bridge`) run the handler
+against a fake Slack and a real A2A server (a2a-go's JSON-RPC handler, the one
+kagent's gateway uses), including streaming, cancel, approvals, questions,
+files and restarts. Nothing here has met a live Slack workspace or a real
+kagent pause yet, so the first real run is the test of the manifest, the
+scopes, Slack's streaming messages and the payloads kagent 1.0.2 sends.
+
+Checklist for that first run:
+
+- DM a question, then @mention the bot in a channel: the status and step
+  cards show in both, and clear when the answer is posted.
+- Ask the concierge something it hands to people-ops: a step card names it.
+- A Stripe write: approve one call; reject one with a reason and see the
+  agent repeat it. coder pausing on two writes: approve one, reject the other.
+- An agent asks a single-choice, a multi-choice and a free-text question;
+  then one free-text question answered by typing in the thread.
+- Stop a long run with the Stop button, by typing `stop`, and with Slack's
+  own stop control.
+- Send a follow-up while the agent works; restart the bot pod mid-thread and
+  reply again; let a pending approval time out across a restart.
+- A long answer, a shared CSV, `new` in a thread and `/agents`.

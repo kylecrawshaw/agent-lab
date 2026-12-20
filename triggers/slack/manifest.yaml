@@ -24,6 +24,10 @@ features:
   bot_user:
     display_name: acme-agents
     always_online: true
+  slash_commands:
+    - command: /agents
+      description: Pick an agent and start a thread with it
+      should_escape: false
 oauth_config:
   scopes:
     bot:
@@ -38,6 +42,9 @@ oauth_config:
       - groups:history      # ... and private channels it was invited to
       - reactions:write     # :eyes: while working, :white_check_mark: when done
       - usergroups:read     # approverGroups: who is in a Slack user group
+      - files:read          # files people share with a message go to the agent
+      - files:write         # very long answers and agents' files, attached in the thread
+      - commands            # /agents
 settings:
   event_subscriptions:
     bot_events:

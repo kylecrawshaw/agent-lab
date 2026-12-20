@@ -44,6 +44,7 @@ type fakeSlack struct {
 	deleted    []string
 	groups     map[string][]string
 	views      []slack.ModalViewRequest
+	uploads    []posted // as holds the file name
 }
 
 func (f *fakeSlack) Reply(_ context.Context, channel, threadTS, text, as string) error {
@@ -98,6 +99,28 @@ func (f *fakeSlack) DeleteMessage(_ context.Context, channel, ts string) error {
 	defer f.mu.Unlock()
 	f.deleted = append(f.deleted, channel+"/"+ts)
 	return nil
+}
+
+func (f *fakeSlack) PostTurn(_ context.Context, channel, text string, turn Turn) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replies = append(f.replies, posted{channel: channel, text: text})
+	if f.turns == nil {
+		f.turns = map[string]Turn{}
+	}
+	f.turns[channel+"/77.7"] = turn
+	return "77.7", nil
+}
+
+func (f *fakeSlack) UploadFile(_ context.Context, channel, threadTS, name string, data []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.uploads = append(f.uploads, posted{channel: channel, thread: threadTS, text: string(data), as: name})
+	return nil
+}
+
+func (f *fakeSlack) Download(_ context.Context, url string, limit int) ([]byte, error) {
+	return []byte("contents of " + url), nil
 }
 
 func (f *fakeSlack) GroupMembers(_ context.Context, group string) ([]string, error) {
@@ -235,6 +258,14 @@ func (f *fakeKagent) SendMessage(_ context.Context, req *a2atypes.SendMessageReq
 		}
 	}
 	arts := []*a2atypes.Artifact{{Parts: a2atypes.ContentParts{a2atypes.NewTextPart("**Answer** to: " + text)}}}
+	switch {
+	case strings.HasPrefix(text, "LONGREPORT"):
+		arts[0].Parts = append(arts[0].Parts, a2atypes.NewTextPart("\n\n"+strings.Repeat("A paragraph of the answer.\n\n", 600)))
+	case strings.HasPrefix(text, "FILESPLEASE"):
+		img := a2atypes.NewRawPart([]byte("PNG"))
+		img.Filename, img.MediaType = "header.png", "image/png"
+		arts = append(arts, &a2atypes.Artifact{Parts: a2atypes.ContentParts{img, a2atypes.NewFileURLPart("https://example.com/report.pdf", "application/pdf")}})
+	}
 	if f.child != nil {
 		arts = append([]*a2atypes.Artifact{{Parts: a2atypes.ContentParts{
 			a2atypes.NewDataPart(map[string]any{"id": "call-1", "name": "invoke_agent",

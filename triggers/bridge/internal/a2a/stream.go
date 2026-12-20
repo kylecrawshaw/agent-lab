@@ -138,6 +138,14 @@ func (c *Client) settle(ctx context.Context, namespace, agent string, hitl bool,
 	return run.result(), nil
 }
 
+// Follow watches a task someone else started until it settles: it
+// subscribes to it, then reads it. It is how the Slack bot picks up a run a
+// webhook or an Event started, to show its approvals and questions.
+func (c *Client) Follow(ctx context.Context, namespace, agent, taskID string) (*Result, error) {
+	run := &runState{taskID: taskID, artifacts: map[string]*a2a.Artifact{}, steps: map[string]*Step{}}
+	return c.settle(ctx, namespace, agent, true, run, nil)
+}
+
 // Cancel asks kagent to stop a task.
 func (c *Client) Cancel(ctx context.Context, namespace, agent, taskID string) (*Result, error) {
 	if taskID == "" {

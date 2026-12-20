@@ -6,13 +6,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -51,6 +54,11 @@ func main() {
 		UserID:     cfg.UserID,
 		HTTP:       &http.Client{Timeout: 15 * time.Minute},
 	}
+	// With the Slack bot's watch URL set, every run that is still going is
+	// handed to the bot, so an approval or a question it pauses on reaches
+	// the Slack fallback channel instead of only the kagent UI.
+	watchURL := strings.TrimSpace(os.Getenv("SLACK_BOT_WATCH_URL"))
+	watchToken := strings.TrimSpace(os.Getenv("SLACK_BOT_WATCH_TOKEN"))
 	slots := make(chan struct{}, cfg.MaxInFlight)
 	dispatch := func(ctx context.Context, req a2a.Request) (*a2a.Result, error) {
 		select {
@@ -65,7 +73,11 @@ func main() {
 		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		return client.Send(ctx, req)
+		res, err := client.Send(ctx, req)
+		if err == nil && watchURL != "" {
+			handOver(context.WithoutCancel(ctx), log, watchURL, watchToken, req.Namespace+"/"+req.Agent, res)
+		}
+		return res, err
 	}
 
 	mux := http.NewServeMux()
@@ -100,6 +112,40 @@ func main() {
 		log.Error("http server", "error", err)
 		os.Exit(1)
 	}
+}
+
+// handOver tells the Slack bot to follow a run that has not finished. It is
+// best effort: without the bot, the run's pauses stay in the kagent UI.
+func handOver(ctx context.Context, log *slog.Logger, url, token, agent string, res *a2a.Result) {
+	if res == nil || res.TaskID == "" {
+		return
+	}
+	switch res.State {
+	case "TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED", "TASK_STATE_REJECTED":
+		return
+	}
+	body, _ := json.Marshal(map[string]string{"agent": agent, "taskId": res.TaskID})
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			log.Debug("hand run to slack-bot", "agent", agent, "task", res.TaskID, "error", err)
+			return
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			log.Warn("slack-bot refused the run", "agent", agent, "task", res.TaskID, "status", resp.StatusCode)
+		}
+	}()
 }
 
 func kubeClient(kubeconfig string) (kubernetes.Interface, error) {
