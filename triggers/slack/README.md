@@ -278,6 +278,15 @@ whoever typed it. Work the concierge hands to another agent (`code:` to
 concierge's `kagent-agents` server sends no identity; its approvals are read
 and decided as that user.
 
+**Runs nobody in Slack started.** The trigger bridge sends kagent a token of
+its Kubernetes ServiceAccount (audience `kagent-invocation`) instead of a
+user header, so kagent owns the runs it starts (webhooks, Events, timers) by
+that account. The bot runs as the same `trigger-bridge` ServiceAccount, with
+its own projected token at `/var/run/secrets/kagent/token`
+(`KAGENT_SA_TOKEN_FILE`), and uses it to follow those runs and to send the
+fallback owner's decisions: only a Session's owner may touch it. The bot still
+mounts no Kubernetes API token.
+
 The bot needs two more scopes for this, `users:read` and `users:read.email`
 (the profile email is how a Slack person is matched to their company
 account). They are in [`manifest.yaml`](manifest.yaml): run `make slack-app`

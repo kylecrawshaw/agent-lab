@@ -1,0 +1,7 @@
+# triggers/bridge/deploy with its service-identity component (identity/README.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../triggers/bridge/deploy
+components:
+  - ../../../triggers/bridge/deploy/identity

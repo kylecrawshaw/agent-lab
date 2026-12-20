@@ -51,6 +51,16 @@ fi
 config="${ROOT}/platform/kagent/kagent-config.yaml"
 cli_provider="${MODEL_PROVIDER}"
 cli_env=()
+# Values files layered after values.yaml, in order; later files win.
+extra_values=()
+gen=""
+gen_dir() {
+  if [[ -z "${gen}" ]]; then
+    gen="$(mktemp -d)"
+    trap 'rm -rf "${gen}"' EXIT
+  fi
+}
+
 if [[ "${MODEL_PROVIDER}" == "OpenRouter" ]]; then
   # kagent has no OpenRouter provider. OpenRouter speaks the OpenAI API, so
   # install with the OpenAI provider and add values that point the default
@@ -59,8 +69,7 @@ if [[ "${MODEL_PROVIDER}" == "OpenRouter" ]]; then
   model="${OPENROUTER_MODEL:-anthropic/claude-sonnet-5.5}"
   [[ "${model}" =~ ^[A-Za-z0-9._:/~-]+$ ]] ||
     die "OPENROUTER_MODEL '${model}' is not a model slug (see https://openrouter.ai/models)"
-  gen="$(mktemp -d)"
-  trap 'rm -rf "${gen}"' EXIT
+  gen_dir
   cat >"${gen}/openrouter-values.yaml" <<VALUES
 providers:
   openAI:
@@ -70,14 +79,7 @@ providers:
     config:
       baseUrl: https://openrouter.ai/api/v1
 VALUES
-  # valuesFiles are relative to the config file, so the copy uses full paths.
-  # The OpenRouter values go after values.yaml so that they win.
-  sed -e "s|valuesFiles: \[values.yaml\]|valuesFiles: ['${ROOT}/platform/kagent/values.yaml', '${gen}/openrouter-values.yaml']|" \
-    -e "s|valuesFiles: \[atelet-values.yaml\]|valuesFiles: ['${ROOT}/platform/kagent/atelet-values.yaml']|" \
-    "${config}" >"${gen}/kagent-config.yaml"
-  grep -q openrouter-values.yaml "${gen}/kagent-config.yaml" ||
-    die "could not add the OpenRouter values to ${config}; has its valuesFiles line changed?"
-  config="${gen}/kagent-config.yaml"
+  extra_values+=("${gen}/openrouter-values.yaml")
   cli_provider=OpenAI
   cli_env=("OPENAI_API_KEY=${OPENROUTER_API_KEY}")
   # In this mode the chart owns the kagent-openrouter Secret. Helm refuses to
@@ -86,6 +88,38 @@ VALUES
     [[ -n "$(kc -n "${KAGENT_NAMESPACE}" get secret kagent-openrouter --ignore-not-found -o name -l 'app.kubernetes.io/managed-by!=Helm' 2>/dev/null)" ]]; then
     kc -n "${KAGENT_NAMESPACE}" delete secret kagent-openrouter >/dev/null
   fi
+fi
+
+# Per-person identity (docs/identity.md). The values name the default local
+# ports of Keycloak (8094) and the kagent UI (8082), which are part of the
+# token issuer and the login redirect, so the copies follow .env.
+identity_values() {
+  gen_dir
+  sed -e "s|localhost:8094|localhost:${KEYCLOAK_PORT}|g" \
+    -e "s|localhost:8082|localhost:${KAGENT_UI_PORT}|g" \
+    "${ROOT}/platform/kagent/$1" >"${gen}/$1"
+  extra_values+=("${gen}/$1")
+}
+if identity_on; then
+  identity_values values-identity.yaml
+fi
+
+# kagent_config <values-file>...: a copy of kagent-config.yaml whose kagent
+# valuesFiles are values.yaml followed by the given files. valuesFiles are
+# relative to the config file, so the copy uses full paths.
+kagent_config() {
+  local files="'${ROOT}/platform/kagent/values.yaml'" f
+  for f in "$@"; do files+=", '${f}'"; done
+  sed -e "s|valuesFiles: \[values.yaml\]|valuesFiles: [${files}]|" \
+    -e "s|valuesFiles: \[atelet-values.yaml\]|valuesFiles: ['${ROOT}/platform/kagent/atelet-values.yaml']|" \
+    "${config}" >"${gen}/kagent-config.yaml"
+  grep -qF "valuesFiles: [${files}]" "${gen}/kagent-config.yaml" ||
+    die "could not add $* to ${config}; has its valuesFiles line changed?"
+}
+if ((${#extra_values[@]})); then
+  kagent_config "${extra_values[@]}"
+  config="${gen}/kagent-config.yaml"
+  log "kagent values: values.yaml ${extra_values[*]##*/}"
 fi
 
 log "installing kagent ${KAGENT_VERSION} + Agent Substrate (provider ${MODEL_PROVIDER}) into context ${KUBE_CONTEXT}"

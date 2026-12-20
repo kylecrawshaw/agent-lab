@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -67,6 +68,25 @@ type Client struct {
 type Credentials struct {
 	UserID string
 	Bearer string
+}
+
+// FileBearer returns a Credentials hook that sends the token in path as the
+// bearer and no X-User-Id: a projected Kubernetes ServiceAccount token
+// (audience kagent-invocation), which kagent verifies by TokenReview and
+// turns into the ServiceAccount's principal. The file is read on every call,
+// because the kubelet rotates it in place.
+func FileBearer(path string) func(context.Context, string) (Credentials, error) {
+	return func(context.Context, string) (Credentials, error) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return Credentials{}, fmt.Errorf("service account token: %w", err)
+		}
+		tok := strings.TrimSpace(string(raw))
+		if tok == "" {
+			return Credentials{}, fmt.Errorf("service account token: %s is empty", path)
+		}
+		return Credentials{Bearer: tok}, nil
+	}
 }
 
 // ErrNoCredentials is what a Credentials hook returns, or wraps, when the

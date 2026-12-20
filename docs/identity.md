@@ -27,9 +27,12 @@ With it set, Tilt shows an `identity` group:
 | `access-broker` | sign-in pages people open from Slack, and the token API the Slack bot calls (`platform/access-broker`) | <http://localhost:8093/healthz> |
 | `try-identity` | `hack/demo-identity.sh` (manual): Alice and Bob ask the same question | |
 
-It also changes three existing resources: `company-kb` checks tokens,
-`company-agents` passes the caller's token on to company-kb, and `slack-bot`
-asks people to sign in (see [The demo](#the-demo-alice-and-bob)).
+It also changes existing resources: `company-kb` checks tokens,
+`company-agents` passes the caller's token on to company-kb, `slack-bot`
+asks people to sign in (see [The demo](#the-demo-alice-and-bob)), and
+`trigger-bridge` and `kagent` switch webhook runs from the shared
+`X-User-Id` to a ServiceAccount token (see
+[security.md](security.md#who-owns-a-webhook-run)).
 
 With it empty, `tilt up` prints `identity: off` and deploys the same resources
 as before, and `hack/secrets.sh` removes the Secrets it generated for

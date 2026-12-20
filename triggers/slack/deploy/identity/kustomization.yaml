@@ -8,6 +8,10 @@
 #   the broker's /v1 API, from Secret slack-bot-broker (hack/secrets.sh), and
 #   SLACK_BOT_EVENTS_TOKEN, the optional bearer the broker presents to the
 #   bot's POST /identity/events, from the same Secret.
+# - The bot runs as the trigger-bridge ServiceAccount and sends a projected
+#   token of it (audience kagent-invocation) for runs with no Slack
+#   requester: kagent owns the bridge's runs by that account, and only their
+#   owner may follow and decide them. The API token stays unmounted.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -35,9 +39,19 @@ patches:
       spec:
         template:
           spec:
+            serviceAccountName: trigger-bridge
+            automountServiceAccountToken: false
             containers:
               - name: bot
+                volumeMounts:
+                  - name: kagent-token
+                    mountPath: /var/run/secrets/kagent
+                    readOnly: true
                 env:
+                  # Runs with no Slack requester, which the trigger bridge
+                  # started, are followed and decided with this token.
+                  - name: KAGENT_SA_TOKEN_FILE
+                    value: /var/run/secrets/kagent/token
                   - name: ACCESS_BROKER_URL
                     value: http://access-broker.access-broker.svc.cluster.local:8080
                   - name: BROKER_BOT_TOKEN
@@ -52,3 +66,11 @@ patches:
                         name: slack-bot-broker
                         key: SLACK_BOT_EVENTS_TOKEN
                         optional: true
+            volumes:
+              - name: kagent-token
+                projected:
+                  sources:
+                    - serviceAccountToken:
+                        audience: kagent-invocation
+                        expirationSeconds: 3600
+                        path: token

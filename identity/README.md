@@ -8,6 +8,7 @@ same path in the repository plus that base's `identity/` component:
 |---|---|---|
 | `identity/company` | `company/` | `company/identity` (company-kb checks tokens) |
 | `identity/agents/company` | `agents/company/` | `agents/company/identity` (token passthrough to company-kb) |
+| `identity/triggers/bridge` | `triggers/bridge/deploy/` | `triggers/bridge/deploy/identity` (a ServiceAccount token instead of `X-User-Id`) |
 
 The changes themselves live in the components, next to what they patch.
 These roots exist only because kustomize refuses an overlay that sits inside

@@ -70,3 +70,21 @@ func TestMatch(t *testing.T) {
 		t.Error("empty match should match everything")
 	}
 }
+
+func TestTokenFile(t *testing.T) {
+	c, err := Parse([]byte("tokenFile: /var/run/secrets/kagent/token\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TokenFile != "/var/run/secrets/kagent/token" {
+		t.Errorf("tokenFile = %q", c.TokenFile)
+	}
+	// Without it the bridge sends userID as before.
+	c, err = Parse([]byte("userID: someone@example.com\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TokenFile != "" || c.UserID != "someone@example.com" {
+		t.Errorf("defaults: tokenFile %q, userID %q", c.TokenFile, c.UserID)
+	}
+}

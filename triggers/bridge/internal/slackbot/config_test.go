@@ -65,8 +65,14 @@ func TestUserIDByMode(t *testing.T) {
 		if got := h.userID("U1"); got != want {
 			t.Errorf("%s: userID(U1) = %q, want %q", mode, got, want)
 		}
-		if got := h.userID(""); got != "admin@kagent.dev" {
-			t.Errorf("%s: a run with no Slack user runs as %q, want Config.UserID", mode, got)
+		// In identity mode a run with no Slack user is the empty subject,
+		// which the credentials hook sends as the ServiceAccount (PR 2a).
+		unowned := "admin@kagent.dev"
+		if mode == "identity" {
+			unowned = ""
+		}
+		if got := h.userID(""); got != unowned {
+			t.Errorf("%s: a run with no Slack user runs as %q, want %q", mode, got, unowned)
 		}
 	}
 }

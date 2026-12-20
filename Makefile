@@ -118,6 +118,7 @@ test: ## Go tests, shellcheck, the skills digest check, and kustomize renders (w
 	@if command -v shellcheck >/dev/null; then shellcheck -x -P hack hack/*.sh; else echo "shellcheck not installed; skipped"; fi
 	kubectl kustomize agents >/dev/null
 	kubectl kustomize triggers/bridge/deploy >/dev/null
+	kubectl kustomize identity/triggers/bridge >/dev/null
 	kubectl kustomize triggers/slack/deploy >/dev/null
 	kubectl kustomize triggers/slack/deploy/identity >/dev/null
 	kubectl kustomize company >/dev/null

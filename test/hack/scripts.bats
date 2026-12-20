@@ -80,6 +80,20 @@ if [[ " \$* " == *" version "* ]]; then
   exit 0
 fi
 echo "\$*" >> "${TMP}/kagent.calls"
+# Keep what the install would read: the config file and, in order, each
+# values file it lists for kagent (as "== <name>" and the file's content).
+while [[ \$# -gt 0 ]]; do
+  if [[ "\$1" == --config ]]; then
+    cp "\$2" "${TMP}/kagent.config"
+    sed -n "/^  kagent:/,/^  [a-z]*:\$/s/^ *valuesFiles: \[\(.*\)\]/\1/p" "\$2" | tr -d "'" | tr ',' '\n' |
+      while read -r f; do
+        [[ "\$f" == /* ]] || f="\$(dirname "\$2")/\$f"
+        echo "== \$(basename "\$f")"
+        cat "\$f"
+      done > "${TMP}/kagent.values"
+  fi
+  shift
+done
 STUB
   cat >"${TMP}/bin/helm" <<STUB
 #!/usr/bin/env bash
@@ -102,6 +116,7 @@ STUB
 run_kagent_install() {
   PATH="${TMP}/bin:${PATH}" run env -u KAGENT_VERSION -u KUBE_CONTEXT -u MINIKUBE_PROFILE \
     -u KAGENT_NAMESPACE -u KAGENT_UPGRADE_IN_PLACE -u KAGENT_INSTALL_ARGS \
+    -u LAB_IDENTITY -u KEYCLOAK_PORT -u KAGENT_UI_PORT -u MODEL_PROVIDER -u OPENROUTER_API_KEY \
     MODEL_PROVIDER=OpenAI OPENAI_API_KEY=test-key "$@" "${TMP}/hack/kagent-install.sh"
 }
 
@@ -161,4 +176,58 @@ run_kagent_install() {
   [ "$status" -eq 0 ]
   [ ! -e "${TMP}/helm.calls" ]
   [[ "$(cat "${TMP}/kagent.calls")" == *"install --provider OpenAI --dry-run --output-dir ${TMP}/plan"* ]]
+}
+
+# The kagent values the install used, as names in order.
+values_order() {
+  sed -n 's/^== //p' "${TMP}/kagent.values" | paste -sd' ' -
+}
+
+# Identity dry runs read platform/kagent, so the copy needs it.
+copy_kagent_platform() {
+  mkdir -p "${TMP}/platform"
+  cp -r "${BATS_TEST_DIRNAME}/../../platform/kagent" "${TMP}/platform/kagent"
+}
+
+@test "kagent-install.sh without LAB_IDENTITY uses the repo's config and values.yaml alone" {
+  command -v jq >/dev/null || skip "needs jq"
+  stub_install_tools
+  copy_kagent_platform
+  run_kagent_install KAGENT_INSTALL_ARGS="--dry-run --output-dir ${TMP}/plan"
+  [ "$status" -eq 0 ]
+  [[ "$(cat "${TMP}/kagent.calls")" == *"--config ${TMP}/platform/kagent/kagent-config.yaml "* ]]
+  [ "$(values_order)" = "values.yaml" ]
+}
+
+@test "kagent-install.sh --dry-run with LAB_IDENTITY=demo lists values-identity.yaml after values.yaml" {
+  command -v jq >/dev/null || skip "needs jq"
+  stub_install_tools
+  copy_kagent_platform
+  run_kagent_install LAB_IDENTITY=demo KAGENT_INSTALL_ARGS="--dry-run --output-dir ${TMP}/plan"
+  [ "$status" -eq 0 ]
+  [ "$(values_order)" = "values.yaml values-identity.yaml" ]
+  grep -q '^ *authority: agent-lab$' "${TMP}/kagent.values"
+  # The atelet values still resolve from the copied config.
+  grep -qF "valuesFiles: ['${TMP}/platform/kagent/atelet-values.yaml']" "${TMP}/kagent.config"
+}
+
+@test "kagent-install.sh with OpenRouter and LAB_IDENTITY layers both files in order" {
+  command -v jq >/dev/null || skip "needs jq"
+  stub_install_tools
+  copy_kagent_platform
+  run_kagent_install MODEL_PROVIDER=OpenRouter OPENROUTER_API_KEY=or-key LAB_IDENTITY=demo \
+    KAGENT_INSTALL_ARGS="--dry-run --output-dir ${TMP}/plan"
+  [ "$status" -eq 0 ]
+  [ "$(values_order)" = "values.yaml openrouter-values.yaml values-identity.yaml" ]
+  [[ "$(cat "${TMP}/kagent.calls")" == *"install --provider OpenAI"* ]]
+}
+
+@test "kagent-install.sh rejects an unknown LAB_IDENTITY before installing" {
+  command -v jq >/dev/null || skip "needs jq"
+  stub_install_tools
+  copy_kagent_platform
+  run_kagent_install LAB_IDENTITY=on KAGENT_INSTALL_ARGS="--dry-run --output-dir ${TMP}/plan"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"LAB_IDENTITY must be empty, demo or locked"* ]]
+  [ ! -e "${TMP}/kagent.calls" ]
 }

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -51,6 +52,12 @@ func main() {
 		GatewayURL: cfg.GatewayURL,
 		UserID:     cfg.UserID,
 		HTTP:       &http.Client{Timeout: 15 * time.Minute},
+	}
+	// With a ServiceAccount token (LAB_IDENTITY), kagent knows the bridge by
+	// that account instead of trusting a header.
+	tokenFile := serviceTokenFile(cfg, os.Getenv("KAGENT_SA_TOKEN_FILE"))
+	if tokenFile != "" {
+		client.Credentials = a2a.FileBearer(tokenFile)
 	}
 	slots := make(chan struct{}, cfg.MaxInFlight)
 	dispatch := func(ctx context.Context, req a2a.Request) (*a2a.Result, error) {
@@ -100,12 +107,22 @@ func main() {
 		go p.Run(ctx)
 	}
 
-	log.Info("trigger-bridge listening", "addr", *listen, "gateway", cfg.GatewayURL,
+	log.Info("trigger-bridge listening", "addr", *listen, "gateway", cfg.GatewayURL, "serviceAccountToken", tokenFile != "",
 		"eventRules", len(cfg.Events), "webhookRules", len(cfg.Webhooks), "pollRules", len(cfg.Polls))
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("http server", "error", err)
 		os.Exit(1)
 	}
+}
+
+// serviceTokenFile is the ServiceAccount token to send: env
+// (KAGENT_SA_TOKEN_FILE) when set, else the rule file's tokenFile. Empty
+// sends the rule file's userID as X-User-Id.
+func serviceTokenFile(cfg *config.Config, env string) string {
+	if v := strings.TrimSpace(env); v != "" {
+		return v
+	}
+	return cfg.TokenFile
 }
 
 func kubeClient(kubeconfig string) (kubernetes.Interface, error) {
