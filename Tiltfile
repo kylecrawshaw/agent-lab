@@ -20,6 +20,8 @@
 #   secrets      Slack and connector keys from .env, as Kubernetes Secrets
 #   connector-*  Stripe, Linear and GitHub agents, when their key is in .env
 #   slack-bot    Slack -> agents over Socket Mode, when its tokens are in .env
+#   keycloak / keycloak-seed   per-person identity: Keycloak with alice and
+#                bob, when LAB_IDENTITY is set in .env (docs/identity.md)
 #   flaky-api    a crash-looping demo workload (start it by hand)
 #   try-*        buttons that send a prompt, a webhook or an alert
 
@@ -34,6 +36,8 @@ BRIDGE_PORT = os.getenv('BRIDGE_PORT', '8090')
 REGISTRY_PORT = os.getenv('REGISTRY_PORT', '5000')
 KB_PORT = os.getenv('COMPANY_KB_PORT', '8091')
 STUDIO_PORT = os.getenv('DESIGN_STUDIO_PORT', '8092')
+KEYCLOAK_PORT = os.getenv('KEYCLOAK_PORT', '8094')
+BROKER_PORT = os.getenv('ACCESS_BROKER_PORT', '8093')
 
 def dotenv():
     """Keys in .env (gitignored). Reading it here also reloads the Tiltfile
@@ -71,6 +75,23 @@ def objects_of(rendered, skip_kinds=('Deployment',)):
     return selectors
 
 ENV = dotenv()
+
+# Per-person identity (docs/identity.md): empty (off, the lab as before),
+# 'demo' or 'locked'. Read from .env like the connector keys.
+IDENTITY = ENV.get('LAB_IDENTITY', '')
+if IDENTITY not in ('', 'demo', 'locked'):
+    fail('LAB_IDENTITY in .env must be empty, demo or locked, not %r' % IDENTITY)
+
+def identity_ports(rendered):
+    """The identity manifests name the default local ports in the token
+    issuer and the sign-in URLs (localhost:8094 for Keycloak, localhost:8093
+    for the access broker). Rewrites them when .env moves either port."""
+    text = str(rendered)
+    if KEYCLOAK_PORT != '8094':
+        text = text.replace('localhost:8094', 'localhost:' + KEYCLOAK_PORT)
+    if BROKER_PORT != '8093':
+        text = text.replace('localhost:8093', 'localhost:' + BROKER_PORT)
+    return blob(text)
 
 # Only ever act on the lab cluster.
 allow_k8s_contexts(PROFILE)
@@ -263,6 +284,35 @@ local_resource(
     resource_deps=['kagent'],
     labels=['company'],
 )
+
+# --- per-person identity (optional) ------------------------------------------
+
+# Keycloak (realm acme) and the users alice and bob. Off unless LAB_IDENTITY
+# is set in .env; see docs/identity.md.
+if IDENTITY:
+    keycloak_yaml = identity_ports(kustomize('platform/keycloak'))
+    k8s_yaml(keycloak_yaml)
+    k8s_resource(
+        'keycloak',
+        objects=objects_of(keycloak_yaml, skip_kinds=('Deployment', 'Service')),
+        port_forwards=['%s:8080' % KEYCLOAK_PORT],
+        resource_deps=['secrets'],
+        links=[
+            link('http://localhost:%s/realms/acme/.well-known/openid-configuration' % KEYCLOAK_PORT, 'realm acme (OIDC discovery)'),
+            link('http://localhost:%s/admin/master/console/#/acme' % KEYCLOAK_PORT, 'Keycloak admin console'),
+        ],
+        labels=['identity'],
+    )
+    # Users, groups and client secrets; safe to re-run (tilt trigger keycloak-seed).
+    local_resource(
+        'keycloak-seed',
+        cmd='hack/keycloak.sh',
+        deps=['hack/keycloak.sh', 'platform/keycloak/realm.json', '.env'],
+        resource_deps=['keycloak'],
+        labels=['identity'],
+    )
+else:
+    print('identity: off (set LAB_IDENTITY=demo in .env, see docs/identity.md)')
 
 connector_resources = []
 for name, var in CONNECTORS:

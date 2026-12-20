@@ -1,0 +1,140 @@
+# Keycloak in dev mode for the lab's people (alice, bob) and clients.
+#
+# Issuer: every token says iss=http://localhost:8094/realms/acme, the address
+# browsers reach through Tilt's port-forward. Pods use the Service name for
+# the token, JWKS and logout endpoints (KC_HOSTNAME_BACKCHANNEL_DYNAMIC), and
+# verifiers are given the issuer string and the in-cluster JWKS URL
+# separately. KEYCLOAK_PORT in .env changes the port; the Tiltfile rewrites
+# localhost:8094 here and everywhere else it appears.
+#
+# The bootstrap admin comes from Secret keycloak-admin, which hack/secrets.sh
+# generates once. Keycloak keeps it in its database on the PVC, so the Secret
+# and the database must stay together (docs/identity.md, Reset).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: keycloak
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # the data volume is ReadWriteOnce
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: keycloak
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000   # the image's keycloak user
+        fsGroup: 1000     # so the data volume is writable on any provisioner
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: keycloak
+          # Pinned by tag; pin by digest when bumping (see docs/identity.md).
+          image: quay.io/keycloak/keycloak:26.2.5
+          # Dev mode: H2 database under /opt/keycloak/data, plain HTTP.
+          # --import-realm imports data/import/realm.json only if the realm
+          # does not exist yet; hack/keycloak.sh syncs later changes.
+          args: ["start-dev", "--import-realm"]
+          env:
+            - name: KC_HOSTNAME
+              value: http://localhost:8094
+            - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
+              value: "true"
+            - name: KC_HTTP_ENABLED
+              value: "true"
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-admin
+                  key: username
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-admin
+                  key: password
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: management
+              containerPort: 9000
+          startupProbe:
+            httpGet:
+              path: /health/started
+              port: management
+            periodSeconds: 5
+            failureThreshold: 60  # first start builds and imports: allow 5 minutes
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: management
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 768Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            # Not read-only: Keycloak writes its build cache under /opt/keycloak.
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            # Database, so sessions and refresh tokens survive a restart.
+            - name: data
+              mountPath: /opt/keycloak/data
+            - name: realm
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: keycloak-data
+        - name: realm
+          configMap:
+            name: keycloak-realm
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak
+spec:
+  selector:
+    app.kubernetes.io/name: keycloak
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: keycloak-data
+  namespace: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi

@@ -79,6 +79,10 @@ slack-app: ## Create the Slack app with the Slack CLI (interactive); run again t
 secrets: ## Copy Slack and connector keys from .env into Kubernetes Secrets
 	hack/secrets.sh
 
+.PHONY: token
+token: ## Print a lab access token (LAB_IDENTITY), e.g. make token USER=alice
+	hack/token.sh "$(USER)"
+
 .PHONY: sessions
 sessions: ## List agent Sessions (needs the kagent-api port-forward from Tilt)
 	source hack/lib.sh && kagent agent session list
@@ -113,6 +117,7 @@ test: ## Go tests, shellcheck, the skills digest check, and kustomize renders (w
 	kubectl kustomize triggers/slack/deploy >/dev/null
 	kubectl kustomize company >/dev/null
 	kubectl kustomize platform/observability >/dev/null
+	kubectl kustomize platform/keycloak >/dev/null
 	kubectl kustomize agents/company >/dev/null
 	for c in agents/connectors/*/; do kubectl kustomize "$$c" >/dev/null || exit 1; done
 	@echo ok

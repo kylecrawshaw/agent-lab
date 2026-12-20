@@ -62,7 +62,8 @@ jobs:
         run: |
           set -e
           for d in agents triggers/bridge/deploy triggers/slack/deploy company \
-                   platform/observability agents/company agents/connectors/*/; do
+                   platform/observability agents/company agents/connectors/*/ \
+                   platform/keycloak; do
             echo "kubectl kustomize $d"
             kubectl kustomize "$d" >/dev/null
           done
