@@ -51,6 +51,23 @@ type Config struct {
 	// Vault and Vendors (step 3) keep people's vendor connections.
 	Vault   *vault.Vault
 	Vendors vendors.Registry
+	// Missing (step 3) is where the MCP gateway records vendors a
+	// person's tool calls needed; without it claims return nothing.
+	Missing MissingClaimer
+	// Sessions (step 3) are the MCP gateway's upstream sessions: a
+	// person's are dropped when they connect, disconnect or sign out, so a
+	// session opened with one vendor account is not reused for another.
+	Sessions SessionDropper
+}
+
+// SessionDropper closes a person's upstream MCP session with a vendor.
+type SessionDropper interface {
+	Drop(subject, vendor string)
+}
+
+// MissingClaimer hands the bot the vendors a person's tool calls needed.
+type MissingClaimer interface {
+	ClaimMissing(ctx context.Context, subject string, since time.Time) ([]string, error)
 }
 
 // Server serves every broker route.
@@ -67,6 +84,8 @@ type Server struct {
 	now       func() time.Time
 	vault     *vault.Vault
 	vendors   vendors.Registry
+	missing   MissingClaimer
+	sessions  SessionDropper
 }
 
 // New checks the configuration. In particular it refuses an empty bot
@@ -86,7 +105,7 @@ func New(cfg Config) (*Server, error) {
 		store: cfg.Store, tokens: cfg.Tokens, idp: cfg.IdP, box: cfg.Box,
 		states: stateSigner{key: cfg.StateKey}, botToken: strings.TrimSpace(cfg.BotToken),
 		publicURL: strings.TrimSuffix(cfg.PublicURL, "/"), notifier: cfg.Notifier, log: cfg.Log, now: cfg.Now,
-		vault: cfg.Vault, vendors: cfg.Vendors,
+		vault: cfg.Vault, vendors: cfg.Vendors, missing: cfg.Missing, sessions: cfg.Sessions,
 	}
 	if s.vault == nil {
 		s.vendors = nil // nothing to connect to without a vault
@@ -96,6 +115,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
+	}
+	if s.sessions == nil {
+		s.sessions = noSessions{}
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -154,3 +176,7 @@ func (s *Server) audit(ctx context.Context, e store.AuditEntry) {
 		s.log.Warn("audit write failed", "action", e.Action, "error", err)
 	}
 }
+
+type noSessions struct{}
+
+func (noSessions) Drop(string, string) {}

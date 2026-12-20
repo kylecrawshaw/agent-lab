@@ -380,7 +380,12 @@ func TestVendorTokenDeletionRules(t *testing.T) {
 
 func (h *harness) rawAPI(method, path string) string {
 	h.t.Helper()
-	req, _ := http.NewRequest(method, h.srv.URL+path, nil)
+	return h.rawAPIBody(method, path, "")
+}
+
+func (h *harness) rawAPIBody(method, path, body string) string {
+	h.t.Helper()
+	req, _ := http.NewRequest(method, h.srv.URL+path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+botToken)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

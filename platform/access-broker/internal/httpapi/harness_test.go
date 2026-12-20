@@ -86,12 +86,34 @@ type harness struct {
 	vendor *vendortest.Server // the fake Linear
 	vault  *vault.Vault
 	jar    http.CookieJar // the browser's cookies (get and post)
+	drops  *dropRecorder  // the MCP gateway's upstream sessions
+}
+
+// dropRecorder stands in for the gateway's Upstreams and records drops.
+type dropRecorder struct {
+	mu    sync.Mutex
+	drops []string // "subject/vendor"
+}
+
+func (d *dropRecorder) Drop(subject, vendor string) {
+	d.mu.Lock()
+	d.drops = append(d.drops, subject+"/"+vendor)
+	d.mu.Unlock()
+}
+
+// take returns the drops so far and forgets them.
+func (d *dropRecorder) take() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := d.drops
+	d.drops = nil
+	return out
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	ctx := context.Background()
-	h := &harness{t: t, idp: idptest.New(t), notes: &fakeNotifier{}, logs: &syncBuffer{}, clock: &clock{}, jar: newJar()}
+	h := &harness{t: t, idp: idptest.New(t), notes: &fakeNotifier{}, logs: &syncBuffer{}, clock: &clock{}, jar: newJar(), drops: &dropRecorder{}}
 	log := slog.New(slog.NewJSONHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	st, err := store.OpenSQLite(ctx, filepath.Join(t.TempDir(), "broker.db"))
@@ -125,7 +147,7 @@ func newHarness(t *testing.T) *harness {
 	s, err := New(Config{
 		Store: st, Tokens: h.tokens, IdP: prov, Box: h.box, StateKey: stateKey, BotToken: botToken,
 		PublicURL: publicURL, Notifier: h.notes, Log: log, Now: h.clock.Now,
-		Vault: h.vault, Vendors: h.vault.Vendors,
+		Vault: h.vault, Vendors: h.vault.Vendors, Missing: st, Sessions: h.drops,
 	})
 	if err != nil {
 		t.Fatal(err)

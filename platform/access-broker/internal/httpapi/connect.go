@@ -292,6 +292,8 @@ func (s *Server) connectCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.clearConnectCookie(w, v, st.ID)
+	// A session opened with an earlier connection's account goes.
+	s.sessions.Drop(u.Subject, v.Name())
 	s.audit(ctx, store.AuditEntry{Subject: u.Subject, SlackUser: u.SlackUser, Action: store.ActionConnect, Vendor: v.Name(),
 		Detail: "scopes: " + strings.Join(tok.Scopes, " ")})
 	s.log.Info("vendor connected", "vendor", v.Name(), "subject", u.Subject, "slackUser", u.SlackUser, "scopes", tok.Scopes)

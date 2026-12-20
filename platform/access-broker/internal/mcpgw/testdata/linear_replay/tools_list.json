@@ -1,0 +1,33 @@
+{
+  "tools": [
+    {
+      "name": "list_issues",
+      "description": "List issues in the user's Linear workspace. Use \"me\" as the assignee to list the user's own issues.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {"type": "number", "default": 50, "description": "The number of results to return (max 250)"},
+          "query": {"type": "string", "description": "An optional search query for the issue title and description"},
+          "assignee": {"type": "string", "description": "The user ID, name or email, or \"me\""},
+          "project": {"type": "string", "description": "The project name or ID"},
+          "state": {"type": "string", "description": "The state name or ID"}
+        },
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {"title": "List issues", "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true}
+    },
+    {
+      "name": "get_issue",
+      "description": "Retrieve detailed information about an issue by ID, including attachments and git branch name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {"id": {"type": "string", "description": "The issue ID or identifier, e.g. ENG-123"}},
+        "required": ["id"],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {"title": "Get issue", "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true}
+    }
+  ]
+}

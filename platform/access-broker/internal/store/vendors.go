@@ -94,6 +94,20 @@ func (s *SQLite) DeleteVendorTokens(ctx context.Context, subject, vendor string)
 	return n > 0, err
 }
 
+// DeleteVendorTokensIf removes one connection only while its
+// access_token_enc is still accessEnc, the blob the caller's token came
+// from. It reports whether a row went: false means the connection was
+// replaced or removed meanwhile.
+func (s *SQLite) DeleteVendorTokensIf(ctx context.Context, subject, vendor string, accessEnc []byte) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM vendor_tokens WHERE subject = ? AND vendor = ? AND access_token_enc = ?`,
+		subject, vendor, accessEnc)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // DeleteAllVendorTokens removes every connection of a person.
 func (s *SQLite) DeleteAllVendorTokens(ctx context.Context, subject string) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM vendor_tokens WHERE subject = ?`, subject)

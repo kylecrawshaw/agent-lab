@@ -78,6 +78,7 @@ tagged yet, so everything below is unreleased.
   `LINEAR_OAUTH_CLIENT_SECRET` in `.env`, and `LINEAR_OAUTH_AUTHORIZE_URL`,
   `LINEAR_OAUTH_TOKEN_URL`, `LINEAR_OAUTH_REVOKE_URL` when set) into the
   broker's Secret, and `.env.example` documents them and `LINEAR_PER_USER`.
+- `access-broker` MCP gateway at `/mcp/{vendor}` (step 3, behind `LAB_IDENTITY`). Agents call Linear's tools with the person's company JWT, which is checked for issuer, the `access-broker` audience and expiry. The broker then calls Linear with that person's own Linear token. Tools are listed from a catalog: a seed is embedded, and the catalog is refreshed from Linear at most hourly. People who have not connected still see the tools. Their calls return a clear "isn't connected" tool error, which is recorded so the bot can offer Connect (`POST /v1/users/{team}/{user}/missing/claim`). When Linear answers 401, the person's Linear tokens are removed. `access-broker catalog refresh linear --as <subject> [--print]` captures Linear's live tool list.
 
 ### Changed
 - GitHub Actions are pinned to commit SHAs.
