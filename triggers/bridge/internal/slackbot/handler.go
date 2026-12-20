@@ -60,9 +60,12 @@ type Slack interface {
 	// metadata that names the agent and kagent Session, so the thread can be
 	// picked up again after a restart.
 	ReplyTurn(ctx context.Context, channel, threadTS, text, as string, turn Turn) error
-	// ThreadTurn finds the newest Turn tag in a thread. ok is false when the
-	// thread has none.
-	ThreadTurn(ctx context.Context, channel, threadTS string) (turn Turn, ok bool, err error)
+	// ThreadTurn finds the newest Turn tag in a thread for user; an empty
+	// user takes the newest tag of anyone. ok is false when there is none.
+	// tagged reports, separately, whether the thread has any tag at all.
+	ThreadTurn(ctx context.Context, channel, threadTS, user string) (turn Turn, ok, tagged bool, err error)
+	// ThreadText reads up to the last 30 messages of a thread, oldest first.
+	ThreadText(ctx context.Context, channel, threadTS string) ([]ThreadMessage, error)
 	// StartStream starts a streaming message in a thread with the given
 	// chunks and returns its ts; AppendStream adds chunks and StopStream ends
 	// it. recipient is the user the run is for (Slack needs it in channels).
@@ -84,10 +87,13 @@ type Slack interface {
 }
 
 // Turn is the metadata on each answer the bot posts: which agent answered
-// and which kagent Session (A2A contextId) the thread continues.
+// and which kagent Session (A2A contextId) the thread continues. In identity
+// mode each person in a thread has their own Session, and User says whose
+// it is; in the other modes User is empty.
 type Turn struct {
 	Agent     string `json:"agent"`
 	ContextID string `json:"context_id"`
+	User      string `json:"user,omitempty"`
 }
 
 // TurnEventType is the Slack message metadata event type of a Turn.
@@ -155,9 +161,9 @@ type Handler struct {
 	questions map[string]pendingQuestion
 	// active is the run each thread is working on, by channel/thread.
 	active map[string]*activeTurn
-	// noTurn remembers threads that had no Turn tag, so an unrelated channel
-	// thread is looked up at most once in a while.
-	noTurn map[string]time.Time
+	// noTurn remembers threads (by session key) that had no Turn tag, so an
+	// unrelated channel thread is looked up at most once in a while.
+	noTurn map[string]noTurn
 	// statusErrs remembers the Slack errors already logged for status and
 	// title calls, so each one is reported once at Warn and not per message.
 	statusErrs map[string]bool
@@ -176,14 +182,16 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 		root = in.TS
 	}
 	key := in.Channel + "/" + root
-	known := h.thread(key)
+	known := h.thread(h.sessionKey(in.Channel, root, in.User))
+	tagged := false
 	if known == nil && in.ThreadTS != "" {
-		known = h.recover(ctx, in.Channel, in.ThreadTS, key)
+		known, tagged = h.recover(ctx, in.Channel, in.ThreadTS, in.User)
 	}
 
 	// In channels, answer @mentions and follow-ups in threads the bot is
-	// already part of. In DMs, answer everything.
-	if !in.Mention && in.ChannelType != "im" && known == nil {
+	// already part of (in identity mode, for anyone in the thread). In DMs,
+	// answer everything.
+	if !in.Mention && in.ChannelType != "im" && known == nil && !h.participating(in.Channel, root, tagged) {
 		return
 	}
 	if !in.Mention && h.BotUserID != "" && strings.Contains(in.Text, "<@"+h.BotUserID+">") {
@@ -199,7 +207,7 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 	text := strings.TrimSpace(mentionRe.ReplaceAllString(in.Text, ""))
 	// The run in this thread waits on one free-text question: this reply
 	// is the answer, not a new turn.
-	if h.typedAnswer(ctx, in, key, text) {
+	if h.typedAnswer(ctx, in, h.sessionKey(in.Channel, root, in.User), text) {
 		return
 	}
 	if isStop(text) && h.busy(key) {
@@ -207,7 +215,7 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 		return
 	}
 	if isReset(text) && len(in.Files) == 0 {
-		h.reset(ctx, in.Channel, root, known)
+		h.reset(ctx, in.Channel, root, in.User, known)
 		return
 	}
 	h.process(ctx, in, text, known)
@@ -229,7 +237,7 @@ func (h *Handler) process(ctx context.Context, in Inbound, raw string, known *th
 		root = in.TS
 	}
 	key := in.Channel + "/" + root
-	agent, text := h.route(in.Channel, raw, known)
+	agent, text := h.route(in.Channel, raw, h.routeBy(ctx, in, root, known))
 	if text == "" && len(in.Files) > 0 {
 		text = "(See the attached files.)"
 	}
@@ -249,16 +257,16 @@ func (h *Handler) process(ctx context.Context, in Inbound, raw string, known *th
 	h.turn(ctx, in, root, agent, text, known)
 	for _, q := range h.end(key) {
 		h.react(ctx, q.in, "hourglass_flowing_sand", false)
-		h.process(ctx, q.in, q.text, h.thread(key))
+		h.process(ctx, q.in, q.text, h.thread(h.sessionKey(q.in.Channel, root, q.in.User)))
 	}
 }
 
 // turn sends one message to its agent and posts what comes back.
 func (h *Handler) turn(ctx context.Context, in Inbound, root, agent, text string, known *thread) {
-	key := in.Channel + "/" + root
+	key := h.sessionKey(in.Channel, root, in.User)
 	h.react(ctx, in, "eyes", true)
 	req := a2a.Request{
-		Text:      text,
+		Text:      h.joinPreface(ctx, in, root, known) + text,
 		MessageID: messageID(in.Channel, in.TS),
 		Metadata:  map[string]any{"trigger": "slack", "slackChannel": in.Channel, "slackUser": in.User},
 		Wait:      true,
@@ -490,38 +498,135 @@ func (h *Handler) thread(key string) *thread {
 	return &cp
 }
 
+// noTurn is a thread lookup that found no Turn tag for the person, and
+// whether the thread had anyone's tag.
+type noTurn struct {
+	at     time.Time
+	tagged bool
+}
+
 // recover picks a thread up again from the Turn tag on the bot's last answer
-// in it, after a restart or past threadTTL. Threads without a tag are
-// remembered for a while, so chatter in other threads costs one lookup.
-func (h *Handler) recover(ctx context.Context, channel, threadTS, key string) *thread {
+// in it for user (in identity mode; anyone's otherwise), after a restart or
+// past threadTTL. Threads without a tag are remembered for a while, so
+// chatter in other threads costs one lookup. tagged reports whether the
+// thread has any Turn tag, so the bot knows it is part of it.
+func (h *Handler) recover(ctx context.Context, channel, threadTS, user string) (known *thread, tagged bool) {
+	key := h.sessionKey(channel, threadTS, user)
 	h.mu.Lock()
 	if h.noTurn == nil {
-		h.noTurn = map[string]time.Time{}
+		h.noTurn = map[string]noTurn{}
 	}
-	if t, ok := h.noTurn[key]; ok && h.now().Sub(t) < 10*time.Minute {
+	if t, ok := h.noTurn[key]; ok && h.now().Sub(t.at) < 10*time.Minute {
 		h.mu.Unlock()
-		return nil
+		return nil, t.tagged
 	}
 	h.mu.Unlock()
-	turn, ok, err := h.Slack.ThreadTurn(ctx, channel, threadTS)
+	turn, ok, tagged, err := h.Slack.ThreadTurn(ctx, channel, threadTS, h.tagUser(user))
 	if err != nil {
 		h.slackWarn("thread history", channel, err)
 	}
 	if err != nil || !ok || turn.Agent == "" {
 		h.mu.Lock()
 		if len(h.noTurn) > 5000 {
-			h.noTurn = map[string]time.Time{}
+			h.noTurn = map[string]noTurn{}
 		}
-		h.noTurn[key] = h.now()
+		h.noTurn[key] = noTurn{at: h.now(), tagged: tagged}
 		h.mu.Unlock()
+		return nil, tagged
+	}
+	if _, _, err := splitRef(turn.Agent); err != nil {
+		return nil, true
+	}
+	h.Log.Info("thread picked up from its history", "channel", channel, "thread", threadTS, "agent", turn.Agent, "session_id", turn.ContextID)
+	h.remember(key, turn.Agent, turn.ContextID)
+	return &thread{agent: turn.Agent, contextID: turn.ContextID, seen: h.now()}, true
+}
+
+// sessionKey names the kagent Session a person has in a thread. In identity
+// mode each person in a thread has their own (kagent lets only a Session's
+// owner continue it); otherwise the thread has one. The busy key, which
+// keeps a thread to one run at a time, stays channel/root either way.
+func (h *Handler) sessionKey(channel, root, user string) string {
+	if h.Config.UserIDMode == "identity" {
+		return channel + "/" + root + "/" + user
+	}
+	return channel + "/" + root
+}
+
+// tagUser is the user written into a Turn tag: the person in identity mode,
+// nobody otherwise, so tags in the other modes stay as they were.
+func (h *Handler) tagUser(user string) string {
+	if h.Config.UserIDMode == "identity" {
+		return user
+	}
+	return ""
+}
+
+// participating reports whether the bot is part of a thread through someone
+// else's Session, so a reply without a mention is answered. Only identity
+// mode has more than one Session per thread.
+func (h *Handler) participating(channel, root string, tagged bool) bool {
+	if h.Config.UserIDMode != "identity" {
+		return false
+	}
+	if tagged {
+		return true
+	}
+	prefix := channel + "/" + root + "/"
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for k, t := range h.threads {
+		if strings.HasPrefix(k, prefix) && h.now().Sub(t.seen) <= h.Config.threadTTL {
+			return true
+		}
+	}
+	return false
+}
+
+// runAs is who a call on requester's run is made as. A run that the
+// thread's agent handed to another Agent (invoke_agent) is owned by the
+// shared user in identity mode, because the concierge's kagent-agents server
+// sends no identity yet (step 2 changes that); otherwise it is the requester.
+func (h *Handler) runAs(requester string, handoff bool) string {
+	if handoff && h.Config.UserIDMode == "identity" {
+		return h.Config.UserID
+	}
+	return h.userID(requester)
+}
+
+// routeBy is the thread whose agent a message goes to. That is the person's
+// own Session when they have one. In identity mode a newcomer to a thread
+// that others use has none, so their message goes to the agent the thread
+// is with (the newest Session of anyone, in memory or from the thread's
+// tags), in a Session of their own: the contextID is left empty.
+func (h *Handler) routeBy(ctx context.Context, in Inbound, root string, known *thread) *thread {
+	if known != nil || h.Config.UserIDMode != "identity" || in.ThreadTS == "" {
+		return known
+	}
+	prefix := in.Channel + "/" + root + "/"
+	var newest *thread
+	h.mu.Lock()
+	for k, t := range h.threads {
+		if strings.HasPrefix(k, prefix) && h.now().Sub(t.seen) <= h.Config.threadTTL && (newest == nil || t.seen.After(newest.seen)) {
+			newest = t
+		}
+	}
+	h.mu.Unlock()
+	if newest != nil {
+		return &thread{agent: newest.agent, seen: newest.seen}
+	}
+	turn, ok, _, err := h.Slack.ThreadTurn(ctx, in.Channel, root, "")
+	if err != nil {
+		h.slackWarn("thread history", in.Channel, err)
+		return nil
+	}
+	if !ok || turn.Agent == "" {
 		return nil
 	}
 	if _, _, err := splitRef(turn.Agent); err != nil {
 		return nil
 	}
-	h.Log.Info("thread picked up from its history", "channel", channel, "thread", threadTS, "agent", turn.Agent, "session_id", turn.ContextID)
-	h.remember(key, turn.Agent, turn.ContextID)
-	return &thread{agent: turn.Agent, contextID: turn.ContextID, seen: h.now()}
+	return &thread{agent: turn.Agent}
 }
 
 func (h *Handler) remember(key, agent, contextID string) {

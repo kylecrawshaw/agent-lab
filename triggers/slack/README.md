@@ -262,6 +262,22 @@ What people see:
   it has ended, whoever clicked is told that `<@requester> needs to sign in
   again before this can be decided`, and the buttons stay.
 
+**One Session per thread and person.** kagent lets only a Session's owner
+continue it, so in identity mode each person in a thread has their own
+Session (the bot's map key is `channel/thread/person`, and each answer's
+`agentlab_turn` tag carries the person's Slack ID as `user`, so a restart
+picks every person's Session up again). The thread still runs one turn at a
+time. When Bob replies in Alice's thread, mention or not, the bot answers him
+with the agent the thread is with (the newest Session of anyone in it, so a
+`people:` thread stays with people-ops), in a new Session that starts with
+the thread so far (the last 30 messages, at most 6,000 characters, without
+the bot's status messages) and tells him, only him: "You're joining <@alice>'s thread. I've given the agent the thread so
+far; your answers use your own access." `new` starts over only the Session of
+whoever typed it. Work the concierge hands to another agent (`code:` to
+`coder`) still runs as the shared `userID` until step 2, because the
+concierge's `kagent-agents` server sends no identity; its approvals are read
+and decided as that user.
+
 The bot needs two more scopes for this, `users:read` and `users:read.email`
 (the profile email is how a Slack person is matched to their company
 account). They are in [`manifest.yaml`](manifest.yaml): run `make slack-app`

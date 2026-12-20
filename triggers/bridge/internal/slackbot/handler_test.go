@@ -50,6 +50,10 @@ type fakeSlack struct {
 	// holds the user who saw it. emails are Slack profile emails by user.
 	signIns []posted
 	emails  map[string]string
+	// turnLog is every Turn tag by channel/thread, oldest first, for
+	// per-person lookups; thread holds people's messages by channel/thread.
+	turnLog map[string][]Turn
+	thread  map[string][]ThreadMessage
 }
 
 func (f *fakeSlack) Reply(_ context.Context, channel, threadTS, text, as string) error {
@@ -67,15 +71,26 @@ func (f *fakeSlack) ReplyTurn(_ context.Context, channel, threadTS, text, as str
 		f.turns = map[string]Turn{}
 	}
 	f.turns[channel+"/"+threadTS] = turn
+	f.logTurn(channel+"/"+threadTS, turn)
 	return nil
 }
 
-func (f *fakeSlack) ThreadTurn(_ context.Context, channel, threadTS string) (Turn, bool, error) {
+func (f *fakeSlack) ThreadTurn(_ context.Context, channel, threadTS, user string) (Turn, bool, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lookups++
-	t, ok := f.turns[channel+"/"+threadTS]
-	return t, ok, nil
+	key := channel + "/" + threadTS
+	t, ok := f.turns[key]
+	if user == "" {
+		return t, ok, ok, nil
+	}
+	tagged := ok || len(f.turnLog[key]) > 0
+	for i := len(f.turnLog[key]) - 1; i >= 0; i-- {
+		if t := f.turnLog[key][i]; t.User == user {
+			return t, true, tagged, nil
+		}
+	}
+	return Turn{}, false, tagged, nil
 }
 
 func (f *fakeSlack) StartStream(_ context.Context, channel, threadTS, recipient string, chunks []slack.StreamChunk) (string, error) {
@@ -114,6 +129,7 @@ func (f *fakeSlack) PostTurn(_ context.Context, channel, text string, turn Turn)
 		f.turns = map[string]Turn{}
 	}
 	f.turns[channel+"/77.7"] = turn
+	f.logTurn(channel+"/77.7", turn)
 	return "77.7", nil
 }
 

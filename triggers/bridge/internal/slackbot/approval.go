@@ -213,15 +213,16 @@ func (h *Handler) present(ctx context.Context, channel, thread, agent, requester
 		}
 		return
 	}
-	h.replyTurn(ctx, channel, thread, agent, res, handoff)
+	h.replyTurn(ctx, channel, thread, agent, requester, res, handoff)
 }
 
-// replyTurn posts an agent's answer, tagged with its Session unless the run
-// was handed off (the thread stays with its own agent then).
-func (h *Handler) replyTurn(ctx context.Context, channel, thread, agent string, res *a2a.Result, handoff bool) {
+// replyTurn posts an agent's answer, tagged with its Session (and, in
+// identity mode, whose it is) unless the run was handed off (the thread stays
+// with its own agent then).
+func (h *Handler) replyTurn(ctx context.Context, channel, thread, agent, requester string, res *a2a.Result, handoff bool) {
 	var turn *Turn
 	if !handoff && res.ContextID != "" && thread != "" {
-		turn = &Turn{Agent: agent, ContextID: res.ContextID}
+		turn = &Turn{Agent: agent, ContextID: res.ContextID, User: h.tagUser(requester)}
 	}
 	h.postAnswer(ctx, channel, thread, agent, res, turn)
 }
@@ -242,7 +243,7 @@ func (h *Handler) presentHandoffs(ctx context.Context, channel, thread, requeste
 			all = false
 			continue
 		}
-		res, err := h.Task(ctx, h.userID(requester), ns, name, p.TaskID)
+		res, err := h.Task(ctx, h.runAs(requester, true), ns, name, p.TaskID)
 		if err != nil {
 			h.Log.Error("read handed-off task", "agent", agent, "task", p.TaskID, "error", err)
 			all = false
@@ -338,7 +339,7 @@ func (h *Handler) HandleAction(ctx context.Context, a Action) {
 		}
 		return
 	}
-	if !h.requesterReady(ctx, a.Channel, thread, a.User, p.Requester) {
+	if !h.requesterReady(ctx, a.Channel, thread, a.User, p.Requester, p.Handoff) {
 		return // the buttons stay; the decision is sent once the requester is signed in
 	}
 	verdicts := make([]bool, len(p.ToolIDs))
@@ -416,7 +417,7 @@ func (h *Handler) showArgs(ctx context.Context, a Action, p pending) {
 	if err != nil || h.Task == nil || a.TriggerID == "" {
 		return
 	}
-	res, err := h.Task(ctx, h.userID(p.Requester), ns, name, p.TaskID)
+	res, err := h.Task(ctx, h.runAs(p.Requester, p.Handoff), ns, name, p.TaskID)
 	if err != nil || res.Approval == nil {
 		if err := h.Slack.Ephemeral(ctx, a.Channel, a.User, thread, "I couldn't read the calls from kagent. They may already be decided."); err != nil {
 			h.Log.Error("post ephemeral", "channel", a.Channel, "error", err)
@@ -517,11 +518,11 @@ func (h *Handler) decide(ctx context.Context, channel, messageTS, thread string,
 	var stream func(a2a.Observer) (*a2a.Result, error)
 	if h.RespondStream != nil {
 		stream = func(obs a2a.Observer) (*a2a.Result, error) {
-			return h.RespondStream(ctx, h.userID(p.Requester), resp, obs)
+			return h.RespondStream(ctx, h.runAs(p.Requester, p.Handoff), resp, obs)
 		}
 	}
 	res, stopped, err := h.resume(ctx, channel, thread, p.Agent, p.Requester, stream, func() (*a2a.Result, error) {
-		return h.Respond(ctx, h.userID(p.Requester), resp)
+		return h.Respond(ctx, h.runAs(p.Requester, p.Handoff), resp)
 	})
 	if err != nil {
 		h.Log.Error("approval response failed", "agent", p.Agent, "error", err)
@@ -535,7 +536,7 @@ func (h *Handler) decide(ctx context.Context, channel, messageTS, thread string,
 	// A handed-off run is not the thread's Session: follow-ups still go to
 	// the agent the thread belongs to.
 	if res.ContextID != "" && !p.Handoff {
-		h.remember(channel+"/"+thread, p.Agent, res.ContextID)
+		h.remember(h.sessionKey(channel, thread, p.Requester), p.Agent, res.ContextID)
 	}
 	if stopped != "" {
 		h.reply(ctx, channel, thread, stoppedNote(stopped), "")
@@ -628,7 +629,7 @@ func (h *Handler) stillPaused(ctx context.Context, p pending) bool {
 	if h.Task == nil || err != nil {
 		return true
 	}
-	res, err := h.Task(ctx, h.userID(p.Requester), ns, name, p.TaskID)
+	res, err := h.Task(ctx, h.runAs(p.Requester, p.Handoff), ns, name, p.TaskID)
 	if err != nil {
 		return true
 	}
