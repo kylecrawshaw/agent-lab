@@ -22,15 +22,17 @@ You only need it if you are going to run the lab.
 
 ## Testing without a cluster
 
-`make test` is what CI runs, and needs no cluster:
+`make test` mirrors what CI runs, and needs no cluster:
 
 - `go test -race` and `go vet` in `triggers/bridge`, `company/mcp-kb`,
   `company/mcp-studio` and `tools/skillpack`
 - `shellcheck` on `hack/*.sh`
+- `make skills-check`, which fails if `skills/` and the pinned digest disagree
 - `kubectl kustomize` renders of every kustomization
 
-Run it before opening a pull request. CI also runs `gofmt -l .` per module;
-run `gofmt -w` on Go files you change.
+Run it before opening a pull request. CI also runs `gofmt -l .` per module
+and CodeQL, `govulncheck` and dependency review (`security` workflow).
+Run `gofmt -w` on Go files you change.
 
 ## Which changes need a cluster
 
@@ -66,7 +68,9 @@ pull request. (No registry push happens; Tilt pushes when you run the lab.)
   body when it is not obvious ("Poll PR checks instead of waiting on webhooks").
 - Update the README or the relevant folder README when you change behaviour.
 - Add or update tests for Go changes.
-- In the description, say what you ran and what you did not.
+- Fill in the pull request template: say what you ran and what you did not.
+- CODEOWNERS requests review automatically; CI must pass before merge. See
+  [docs/maintainers.md](docs/maintainers.md) for the branch protection settings.
 
 ## No real secrets or company data
 

@@ -15,57 +15,16 @@ It has two sets of examples:
   Stripe, Linear and GitHub through their hosted MCP servers, and talk to
   people in Slack. See [Company agents](#company-agents-slack-connectors-and-skills).
 
-```mermaid
-flowchart LR
-  subgraph inputs
-    ev[Kubernetes Events]
-    wh[Webhooks / Alertmanager]
-    cli[make invoke / kagent CLI / UI]
-    sl[Slack]
-  end
-  subgraph minikube ["minikube (Kubernetes 1.37)"]
-    br[trigger-bridge<br/>kagent-triggers]
-    sb[slack-bot<br/>Socket Mode]
-    kb[company-kb<br/>handbook MCP]
-    reg[(registry<br/>skills images)]
-    subgraph kagent ["kagent 1.0.2 (namespace kagent)"]
-      ctl[kagent-controller<br/>A2A gateway :8083]
-      ui[kagent-ui :8080]
-      tools[kagent-tool-server<br/>MCP]
-      pg[(PostgreSQL)]
-    end
-    subgraph substrate ["Agent Substrate 1.0.0 (ate-system)"]
-      api[ate-api / router]
-      wk[gVisor worker pods<br/>one actor per Session]
-    end
-    al[Alloy<br/>collector]
-    gf[Grafana stack<br/>Loki, Tempo, Prometheus]
-    mg[mcp-grafana<br/>MCP]
-  end
-  ev --> br
-  wh --> br
-  sl <--> sb
-  br -- A2A SendMessage --> ctl
-  sb -- A2A --> ctl
-  cli -- A2A --> ctl
-  ui --> ctl
-  ctl --> api --> wk
-  wk -- MCP --> tools
-  wk -- MCP --> kb
-  wk -- MCP --> saas[(Stripe / Linear / GitHub<br/>hosted MCP)]
-  reg -- skills by digest --> wk
-  wk -- model API --> llm[(OpenAI / Anthropic / ...)]
-  ctl -. OTLP .-> al
-  wk -. OTLP .-> al
-  al -. logs, metrics, traces .-> gf
-  wk -- MCP --> mg --> gf
-```
+> **Contributing?** Most changes need no cluster: `make test` mirrors what CI runs.
+> Start with [CONTRIBUTING.md](CONTRIBUTING.md); ideas for a first change are in
+> [docs/good-first-issues.md](docs/good-first-issues.md).
 
 **How the pieces fit.** kagent decides *what* an agent does: Agents, their
 templates, models and MCP tools are CRDs (`api.kagent.dev/v1alpha3`). Agent
 Substrate decides *where* it runs: each conversation (Session) is an actor in
 a gVisor sandbox on a worker pod, suspended to a snapshot when idle and resumed
-on the next message. kagent 1.0 installs and drives Substrate itself.
+on the next message. kagent 1.0 installs and drives Substrate itself. The
+diagram is in [docs/architecture.md](docs/architecture.md).
 
 ## Prerequisites
 
@@ -370,6 +329,7 @@ you made a cluster before the rename, remove it with `minikube delete -p inferen
 Tiltfile                     dev loop: cluster check, install, agents, bridge, demo
 Makefile                     shortcuts; `make help`
 .env.example                 model keys and overrides (copy to .env, gitignored)
+docs/                        architecture, troubleshooting, maintainer notes
 hack/                        cluster-up/down, kagent install/uninstall, invoke, port-forward, ate
 platform/kagent/             kagent CLI config (pinned versions) and chart values
 platform/observability/      Grafana stack (Loki, Tempo, Prometheus), Alloy, mcp-grafana
@@ -387,36 +347,7 @@ demo/                        crash-looping app and a sample Alertmanager payload
 
 ## Troubleshooting
 
-- **`kubeadm init` fails with `connection refused` on `:8443` and the kubelet
-  log (`minikube -p agent-lab ssh -- sudo journalctl -u kubelet`) says
-  `unknown flag`.** Kubernetes 1.37's kubelet dropped some command-line flags.
-  Don't pass kubelet flags with `--extra-config` in `MINIKUBE_START_ARGS`; run
-  `minikube delete -p agent-lab` and `make cluster` again.
-- **`make cluster` fails in `kubeadm init` with `connection refused` on
-  `:8443`.** minikube is older than 1.39, which can't run Kubernetes 1.37.
-  `cluster-up.sh` now stops early with this message. Upgrade minikube
-  (`brew upgrade minikube`), then `minikube delete -p agent-lab` so the node is
-  recreated from the newer image, and run `make cluster` again.
-- **`kagent` fails at the Substrate step with `context deadline exceeded`.**
-  The `kagent` namespace needs the `ate.dev/api-access=true` label; the CLI sets
-  it. Check with `kubectl get ns kagent --show-labels`, then re-run the `kagent`
-  resource in Tilt.
-- **An Agent stays not Ready.** `kubectl -n kagent describe agent <name>`: the
-  conditions name the unresolved reference (model config, harness, tool server).
-- **A tool or model call returns 403 from inside a run.** That is Substrate's
-  egress policy. Use a full DNS name (`svc.namespace.svc.cluster.local`), or
-  add an `EgressPolicy` and list it in the Agent's `egressPolicyRefs`.
-- **Runs hang with no answer.** Set `timeout` (and optionally `maxTokens`) on the
-  ModelConfig; kagent does not bound a turn by default.
-- **`skills` fails to push on macOS.** AirPlay Receiver listens on port 5000.
-  Set `REGISTRY_PORT=5001` in `.env`; agents keep referencing `localhost:5000`,
-  which atelet rewrites to the in-cluster registry either way.
-- **An agent's skills don't load.** `kubectl -n kagent describe agent <name>`
-  and the logs of the atelet pods in `ate-system` show pull errors; check the `registry` resource is up and `make skills` was run.
-- **Slack shows :x:.** `kubectl -n kagent-triggers logs deploy/slack-bot`: an
-  unknown agent (a connector alias whose key is not set) or the gateway's error.
-- **Port-forwards drop.** Tilt restarts them; `hack/port-forward.sh` retries in
-  a loop if a pod restarts underneath.
+See [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Contributing and license
 

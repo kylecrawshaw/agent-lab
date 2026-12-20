@@ -1,0 +1,28 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /triggers/bridge
+    schedule: {interval: weekly}
+  - package-ecosystem: gomod
+    directory: /company/mcp-kb
+    schedule: {interval: weekly}
+  - package-ecosystem: gomod
+    directory: /company/mcp-studio
+    schedule: {interval: weekly}
+  - package-ecosystem: gomod
+    directory: /tools/skillpack
+    schedule: {interval: weekly}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+  # Docker base images in the three Dockerfiles. Dependabot only reads
+  # Dockerfiles, not the image: fields in Kubernetes manifests.
+  - package-ecosystem: docker
+    directory: /triggers/bridge
+    schedule: {interval: weekly}
+  - package-ecosystem: docker
+    directory: /company/mcp-kb
+    schedule: {interval: weekly}
+  - package-ecosystem: docker
+    directory: /company/mcp-studio
+    schedule: {interval: weekly}
