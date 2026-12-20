@@ -70,6 +70,50 @@ func (s slackAPI) UpdateMessage(ctx context.Context, channel, ts, text string, b
 	return err
 }
 
+func (s slackAPI) ReplyTurn(ctx context.Context, channel, threadTS, text, as string, turn slackbot.Turn) error {
+	opts := []slack.MsgOption{slack.MsgOptionText(text, false), slack.MsgOptionTS(threadTS),
+		slack.MsgOptionMetadata(slack.SlackMetadata{EventType: slackbot.TurnEventType, EventPayload: map[string]any{
+			"agent": turn.Agent, "context_id": turn.ContextID,
+		}})}
+	if as != "" {
+		opts = append(opts, slack.MsgOptionUsername(as))
+	}
+	_, _, err := s.api.PostMessageContext(ctx, channel, opts...)
+	return err
+}
+
+// ThreadTurn reads the thread, newest message first, for the bot's last Turn tag.
+func (s slackAPI) ThreadTurn(ctx context.Context, channel, threadTS string) (slackbot.Turn, bool, error) {
+	var newest *slackbot.Turn
+	cursor := ""
+	for page := 0; page < 10; page++ {
+		msgs, more, next, err := s.api.GetConversationRepliesContext(ctx, &slack.GetConversationRepliesParameters{
+			ChannelID: channel, Timestamp: threadTS, Cursor: cursor, Limit: 200, IncludeAllMetadata: true,
+		})
+		if err != nil {
+			return slackbot.Turn{}, false, err
+		}
+		for _, m := range msgs { // oldest first: keep the last tag seen
+			if m.Metadata.EventType != slackbot.TurnEventType {
+				continue
+			}
+			agent, _ := m.Metadata.EventPayload["agent"].(string)
+			ctxID, _ := m.Metadata.EventPayload["context_id"].(string)
+			if agent != "" && ctxID != "" {
+				newest = &slackbot.Turn{Agent: agent, ContextID: ctxID}
+			}
+		}
+		if !more || next == "" {
+			break
+		}
+		cursor = next
+	}
+	if newest == nil {
+		return slackbot.Turn{}, false, nil
+	}
+	return *newest, true, nil
+}
+
 func (s slackAPI) SetTitle(ctx context.Context, channel, threadTS, title string) error {
 	return s.api.SetAssistantThreadsTitleContext(ctx, slack.AssistantThreadsSetTitleParameters{
 		ChannelID: channel, ThreadTS: threadTS, Title: title,
@@ -138,6 +182,13 @@ func main() {
 			defer cancel()
 			return c.Respond(ctx, req)
 		},
+		Answer: func(ctx context.Context, userID string, req a2a.Answer) (*a2a.Result, error) {
+			c := *client
+			c.UserID = userID
+			ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+			defer cancel()
+			return c.Answer(ctx, req)
+		},
 		Task: func(ctx context.Context, userID, namespace, agent, taskID string) (*a2a.Result, error) {
 			c := *client
 			c.UserID = userID
@@ -195,6 +246,30 @@ func main() {
 	}
 }
 
+// stateValues flattens the input blocks' state to block ID -> values: typed
+// text, or the values of the chosen options.
+func stateValues(st *slack.BlockActionStates) map[string][]string {
+	if st == nil {
+		return nil
+	}
+	out := map[string][]string{}
+	for blockID, byAction := range st.Values {
+		for _, v := range byAction {
+			switch {
+			case len(v.SelectedOptions) > 0:
+				for _, o := range v.SelectedOptions {
+					out[blockID] = append(out[blockID], o.Value)
+				}
+			case v.SelectedOption.Value != "":
+				out[blockID] = append(out[blockID], v.SelectedOption.Value)
+			case v.Value != "":
+				out[blockID] = append(out[blockID], v.Value)
+			}
+		}
+	}
+	return out
+}
+
 // logLevel reads LOG_LEVEL (debug, info, warn, error); anything else is info.
 func logLevel(s string) slog.Level {
 	var l slog.Level
@@ -223,13 +298,17 @@ func toInbound(data any, botUserID string) (slackbot.Inbound, bool) {
 	return slackbot.Inbound{}, false
 }
 
-// toAction picks the approval button out of a block_actions payload.
+// buttons are the action IDs the handler acts on; other interactions (a
+// radio button picked before Submit, say) need nothing.
+var buttons = map[string]bool{slackbot.ActionApprove: true, slackbot.ActionReject: true, slackbot.ActionAnswer: true}
+
+// toAction picks a known button out of a block_actions payload.
 func toAction(cb slack.InteractionCallback) (slackbot.Action, bool) {
 	if cb.Type != slack.InteractionTypeBlockActions {
 		return slackbot.Action{}, false
 	}
 	for _, a := range cb.ActionCallback.BlockActions {
-		if a.ActionID != slackbot.ActionApprove && a.ActionID != slackbot.ActionReject {
+		if !buttons[a.ActionID] {
 			continue
 		}
 		ts, thread := cb.Container.MessageTs, cb.Container.ThreadTs
@@ -243,7 +322,8 @@ func toAction(cb slack.InteractionCallback) (slackbot.Action, bool) {
 		if ts == "" || channel == "" {
 			return slackbot.Action{}, false
 		}
-		return slackbot.Action{Channel: channel, MessageTS: ts, ThreadTS: thread, User: cb.User.ID, ActionID: a.ActionID, Value: a.Value}, true
+		return slackbot.Action{Channel: channel, MessageTS: ts, ThreadTS: thread, User: cb.User.ID, ActionID: a.ActionID, Value: a.Value,
+			Values: stateValues(cb.BlockActionState)}, true
 	}
 	return slackbot.Action{}, false
 }

@@ -33,6 +33,9 @@ type Action struct {
 	User      string // who clicked
 	ActionID  string
 	Value     string
+	// Values is the state of the message's input blocks when the button was
+	// pressed, by block ID: typed text, or the values of the chosen options.
+	Values map[string][]string
 }
 
 // pending is what the buttons carry. Slack returns it verbatim on a click, so
@@ -135,7 +138,29 @@ func (h *Handler) present(ctx context.Context, channel, thread, agent, requester
 		}
 		return
 	}
-	h.reply(ctx, channel, thread, h.format(agent, res), name)
+	if res.State == "TASK_STATE_INPUT_REQUIRED" && res.Question != nil && res.TaskID != "" && h.Answer != nil {
+		if err := h.postQuestion(ctx, channel, thread, agent, requester, res, handoff); err != nil {
+			h.Log.Error("post question", "channel", channel, "error", err)
+			res.Question = nil
+			h.reply(ctx, channel, thread, h.format(agent, res), name)
+		}
+		return
+	}
+	h.replyTurn(ctx, channel, thread, agent, res, handoff)
+}
+
+// replyTurn posts an agent's answer, tagged with its Session unless the run
+// was handed off (the thread stays with its own agent then).
+func (h *Handler) replyTurn(ctx context.Context, channel, thread, agent string, res *a2a.Result, handoff bool) {
+	_, name, _ := splitRef(agent)
+	text := h.format(agent, res)
+	if handoff || res.ContextID == "" || thread == "" {
+		h.reply(ctx, channel, thread, text, name)
+		return
+	}
+	if err := h.Slack.ReplyTurn(ctx, channel, thread, text, name, Turn{Agent: agent, ContextID: res.ContextID}); err != nil {
+		h.Log.Error("post reply", "channel", channel, "error", err)
+	}
 }
 
 // presentHandoffs posts approval buttons for Sessions on other Agents that
@@ -163,12 +188,21 @@ func (h *Handler) presentHandoffs(ctx context.Context, channel, thread, requeste
 		if res.State != "TASK_STATE_INPUT_REQUIRED" {
 			continue // decided elsewhere in the meantime
 		}
-		if res.Approval == nil || res.TaskID == "" {
+		canAsk := res.Question != nil && h.Answer != nil
+		if (res.Approval == nil && !canAsk) || res.TaskID == "" {
 			all = false // a pause the bot cannot show: leave it to the reply
 			continue
 		}
 		if res.ContextID == "" {
 			res.ContextID = p.ContextID
+		}
+		if res.Approval == nil {
+			h.Log.Info("question from a handed-off run", "agent", agent, "task", res.TaskID)
+			if err := h.postQuestion(ctx, channel, thread, agent, requester, res, true); err != nil {
+				h.Log.Error("post question", "channel", channel, "error", err)
+				all = false
+			}
+			continue
 		}
 		h.Log.Info("approval for a handed-off run", "agent", agent, "task", res.TaskID)
 		if err := h.postApproval(ctx, channel, thread, agent, requester, res, true); err != nil {
@@ -201,10 +235,15 @@ func (h *Handler) handoffAgent(p a2a.Handoff) string {
 	return h.handoffs[p.ContextID]
 }
 
-// HandleAction decides a paused run from an Approve or Reject click.
+// HandleAction handles a button click: Approve or Reject on a tool approval,
+// or Submit on a question form.
 func (h *Handler) HandleAction(ctx context.Context, a Action) {
 	if h.now == nil {
 		h.now = time.Now
+	}
+	if a.ActionID == ActionAnswer {
+		h.handleAnswer(ctx, a)
+		return
 	}
 	var p pending
 	if json.Unmarshal([]byte(a.Value), &p) != nil || p.TaskID == "" || len(p.ToolIDs) == 0 {

@@ -121,9 +121,9 @@ a tool or an MCP server: the bot lists whatever kagent reports.
   task from kagent, and posts its buttons as `coder` in place of the
   concierge's reply. The decision goes to `coder`; the thread stays with the
   concierge.
-- If the pause is not a tool approval (a question for the user, for example) or
-  can't be read, the reply shows the pause's own text, says the agent is
-  waiting for your input, and links the kagent UI (`uiURL`).
+- If the pause can't be read as an approval or a question, the reply shows the
+  pause's own text, says the agent is waiting for your input, and links the
+  kagent UI (`uiURL`).
 - Enabling this turns on **Interactivity** in the app. Run `make slack-app`
   again for an existing app (or switch it on under *Interactivity & Shortcuts*);
   Socket Mode needs no request URL.
@@ -132,6 +132,28 @@ a tool or an MCP server: the bot lists whatever kagent reports.
   answers with a `tool_approval_response` on the same task and context, as
   described in kagent's `docs/architecture/human-in-the-loop.md` (checked
   against v1.0.2).
+
+### Agent questions
+
+When an agent calls kagent's built-in `ask_user` tool, the run pauses with
+one or more questions. The bot posts them as a form in the thread:
+
+- a free-text question gets a text box, a single choice gets radio buttons,
+  several choices get checkboxes, and more than 10 choices get a select menu;
+- **Submit** sends an `ask_user_response` with one answer per question, in
+  the order asked, on the same kagent task, and the form becomes a record of
+  who answered what;
+- the bot reads the question again from kagent before sending, so a form for
+  a question that was already answered (in the kagent UI, say) says so instead;
+- a form with an unanswered question is not sent; only the person who
+  clicked sees what is missing;
+- the same people who may decide an approval may answer (the requester, plus
+  `approvers`); anyone else gets an ephemeral refusal;
+- when the run waits on **one free-text question**, a plain reply in the
+  thread is taken as the answer. A plain message is never forwarded to a
+  paused run, because kagent would drop the pending question;
+- questions from an agent the thread's agent handed work to (concierge to
+  coder) are shown the same way, and the answer goes to that agent.
 
 ## Configure routing
 
@@ -154,13 +176,17 @@ rolls the bot.
 ## How it behaves
 
 - **One Slack thread is one kagent Session.** The bot keeps the thread ->
-  contextId map in memory for `threadTTL` (24h). A restart forgets it, so the
-  next reply in an old thread starts a new Session.
+  contextId map in memory for `threadTTL` (24h), and tags each answer it posts
+  with Slack message metadata (`agentlab_turn`: the agent and the Session).
+  After a restart, or past the TTL, a reply in the thread is matched to its
+  Session again from that tag (`conversations.replies`, with the history
+  scopes the app already has). A thread with no tag is looked up at most once
+  every 10 minutes.
 - **No double runs.** Slack redelivers events it thinks were missed. The bot
   acks every event first and derives the A2A `messageId` from the channel and
   message timestamp, and kagent drops a message it has already seen.
-- **One replica.** Socket Mode spreads events across connections, but the
-  thread map is per pod. Keep `replicas: 1`, or move the map to a store.
+- **One replica.** Socket Mode spreads events across connections, and the
+  in-memory maps (duplicate events, pending free-text questions) are per pod. Keep `replicas: 1`, or move the map to a store.
   Approval buttons carry their own state, so a pending approval still works
   after a restart.
 - **Formatting.** Agents answer in Markdown; the bot converts headings, bold
