@@ -39,6 +39,8 @@ case "${args}" in
   *"kcadm.sh get groups "*) printf 'people-ops\nfinance\n' ;;
   *"kcadm.sh get client-scopes "*) printf 'basic\nprofile\nemail\ngroups\nagents-audience\n' ;;
   *"kcadm.sh get clients "*) sed -E 's/.*clientId=([^ ]+).*/id-\1/' <<<"${args}" ;;
+  *"kcadm.sh get clients/id-kagent "*"--fields redirectUris "*)
+    printf '{"redirectUris":["%s"]}\n' "${KAGENT_REDIRECT_STUB:-http://localhost:8082/oauth2/callback}" ;;
   *"kcadm.sh get users/"*"/groups "*) ;;
   *"kcadm.sh get users "*) ;;  # no such user yet
   *"kcadm.sh "*) ;;
@@ -177,6 +179,25 @@ ENV
   grep -qF '"accessTokenLifespan": 120' "${TMP}/kubectl.stdin"
 }
 
+@test "keycloak.sh checks the kagent client's redirect against KAGENT_UI_PORT" {
+  stub_kubectl
+  identity_env
+  PATH="${TMP}/bin:${PATH}" KAGENT_UI_PORT=9082 run "${TMP}/hack/keycloak.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"client kagent in realm acme does not allow the redirect http://localhost:9082/oauth2/callback"* ]]
+  # It stopped before writing any client secret.
+  ! grep -q 'client-secret=' "${TMP}/kubectl.stdin" 2>/dev/null
+}
+
+@test "keycloak.sh passes the redirect check when the client lists the UI port" {
+  stub_kubectl
+  identity_env
+  PATH="${TMP}/bin:${PATH}" KAGENT_UI_PORT=9082 KAGENT_REDIRECT_STUB=http://localhost:9082/oauth2/callback \
+    run "${TMP}/hack/keycloak.sh"
+  [ "$status" -eq 0 ]
+  grep -qF 'http://localhost:9082/oauth2/callback' "${TMP}/kubectl.stdin"
+}
+
 @test "token.sh without a user prints usage and calls nothing" {
   cat >"${TMP}/bin/curl" <<STUB
 #!/usr/bin/env bash
@@ -303,6 +324,17 @@ STUB
   [ "$(sed '/^--$/d' "${TMP}/curl.headers")" = "X-User-Id: admin@kagent.dev" ]
 }
 
+@test "invoke.sh sends a person's token through oauth2-proxy and no token to the controller" {
+  identity_env
+  stub_lab_curl
+  PATH="${TMP}/bin:${PATH}" INVOKE_AS=alice run env -u KAGENT_A2A_URL "${TMP}/hack/invoke.sh" people-ops "hi"
+  [ "$status" -eq 0 ]
+  grep -q ' http://localhost:8082/agents/kagent/people-ops$' "${TMP}/curl.calls"
+  PATH="${TMP}/bin:${PATH}" run env -u INVOKE_AS -u KAGENT_BEARER -u KAGENT_A2A_URL "${TMP}/hack/invoke.sh" hello "hi"
+  [ "$status" -eq 0 ]
+  grep -q ' http://localhost:8083/agents/kagent/hello$' "${TMP}/curl.calls"
+}
+
 @test "demo-identity.sh refuses to run when LAB_IDENTITY is unset" {
   stub_lab_curl
   PATH="${TMP}/bin:${PATH}" run env -u LAB_IDENTITY "${TMP}/hack/demo-identity.sh"
@@ -357,4 +389,25 @@ rendered() {
   [[ "$doc" == *"--oidc-jwks-url=http://keycloak.keycloak.svc.cluster.local:8080/realms/acme/protocol/openid-connect/certs"* ]]
   [[ "$doc" == *"--oidc-audience=company-kb"* ]]
   ! kubectl kustomize "${BATS_TEST_DIRNAME}/../../company" | grep -q -- '--oidc-'
+}
+
+# The YAML files the slack-bot ConfigMap carries (slack.yaml and the overlays
+# laid over it) when kustomization $1 is rendered, one after the other,
+# without the ConfigMap's indentation.
+slack_overlay() {
+  kubectl kustomize "${BATS_TEST_DIRNAME}/../../$1" |
+    awk '/^  [A-Za-z0-9_.-]+\.yaml: \|/ { on = 1; next }
+         on && /^    / { print substr($0, 5); next }
+         on && !/^$/ { on = 0 }'
+}
+
+@test "the Slack bot's identity overlay sends a person's calls through oauth2-proxy" {
+  command -v kubectl >/dev/null || skip "needs kubectl"
+  overlay="$(slack_overlay triggers/slack/deploy/identity)"
+  # identity.gatewayURL: a key under identity:, not a top-level gatewayURL.
+  awk '/^[^ #]/ { in_id = ($0 == "identity:") }
+       in_id && $0 == "  gatewayURL: http://kagent-oauth2-proxy.kagent.svc.cluster.local:4180" { found = 1 }
+       END { exit !found }' <<<"${overlay}"
+  # The base still sends the bot's own calls to the controller.
+  ! kubectl kustomize "${BATS_TEST_DIRNAME}/../../triggers/slack/deploy" | grep -q 'kagent-oauth2-proxy'
 }

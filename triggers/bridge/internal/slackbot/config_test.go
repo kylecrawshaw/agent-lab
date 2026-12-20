@@ -88,4 +88,8 @@ func TestShippedIdentityOverlay(t *testing.T) {
 	if c.UserIDMode != "identity" || c.Identity.BrokerURL == "" || c.DefaultAgent != "kagent/concierge" {
 		t.Errorf("config = %+v", c)
 	}
+	// A person's calls go through oauth2-proxy; the bot's own keep the controller.
+	if c.Identity.GatewayURL != "http://kagent-oauth2-proxy.kagent.svc.cluster.local:4180" || c.GatewayURL != "http://kagent-controller.kagent.svc.cluster.local:8083" {
+		t.Errorf("gateways = %q (people), %q (bot)", c.Identity.GatewayURL, c.GatewayURL)
+	}
 }

@@ -168,7 +168,13 @@ func (c *Client) stream(ctx context.Context, namespace, agent, method, id string
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Endpoint(namespace, agent), bytes.NewReader(body))
+	// Every connection, reconnects included, asks for credentials again,
+	// and they say which gateway it goes to.
+	cred, err := c.credentials(ctx)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(cred, namespace, agent), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -178,9 +184,7 @@ func (c *Client) stream(ctx context.Context, namespace, agent, method, id string
 	if hitl {
 		req.Header.Set("A2A-Extensions", HITLExtensionURI)
 	}
-	if err := c.authorize(req); err != nil {
-		return err
-	}
+	c.authorize(req, cred)
 	hc := c.StreamHTTP
 	if hc == nil {
 		hc = http.DefaultClient

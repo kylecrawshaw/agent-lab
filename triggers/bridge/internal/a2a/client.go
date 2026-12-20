@@ -68,6 +68,11 @@ type Client struct {
 type Credentials struct {
 	UserID string
 	Bearer string
+	// GatewayURL, when set, is where this request goes instead of the
+	// client's GatewayURL. A person's calls go through oauth2-proxy this
+	// way, while ServiceAccount calls, which the proxy refuses, keep going
+	// to the controller.
+	GatewayURL string
 }
 
 // FileBearer returns a Credentials hook that sends the token in path as the
@@ -342,7 +347,17 @@ type rpcResponse struct {
 
 // Endpoint returns the JSON-RPC URL for an Agent.
 func (c *Client) Endpoint(namespace, agent string) string {
-	return c.GatewayURL + "/agents/" + url.PathEscape(namespace) + "/" + url.PathEscape(agent)
+	return c.endpoint(Credentials{}, namespace, agent)
+}
+
+// endpoint is an Agent's JSON-RPC URL on the gateway cred names, or on the
+// client's gateway when it names none.
+func (c *Client) endpoint(cred Credentials, namespace, agent string) string {
+	base := c.GatewayURL
+	if cred.GatewayURL != "" {
+		base = strings.TrimRight(cred.GatewayURL, "/")
+	}
+	return base + "/agents/" + url.PathEscape(namespace) + "/" + url.PathEscape(agent)
 }
 
 // Send delivers one message and summarises the response.
@@ -485,7 +500,12 @@ func (c *Client) call(ctx context.Context, namespace, agent, method, id string, 
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Endpoint(namespace, agent), bytes.NewReader(body))
+	// The credentials come first: they say which gateway the call goes to.
+	cred, err := c.credentials(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(cred, namespace, agent), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -494,9 +514,7 @@ func (c *Client) call(ctx context.Context, namespace, agent, method, id string, 
 	if hitl {
 		req.Header.Set("A2A-Extensions", HITLExtensionURI)
 	}
-	if err := c.authorize(req); err != nil {
-		return nil, err
-	}
+	c.authorize(req, cred)
 	hc := c.HTTP
 	if hc == nil {
 		hc = http.DefaultClient
@@ -526,27 +544,25 @@ func (c *Client) call(ctx context.Context, namespace, agent, method, id string, 
 	return out.Result, nil
 }
 
-// authorize sets the identity headers of one request. Without a Credentials
-// hook it sends UserID as X-User-Id; with one it asks the hook, every time, so
-// a stream that reconnects gets a fresh token. The token is never logged.
-func (c *Client) authorize(req *http.Request) error {
+// credentials resolves the identity of one request. Without a Credentials
+// hook it is UserID; with one it asks the hook, every time, so a stream that
+// reconnects gets a fresh token. An error from the hook is returned as it is.
+func (c *Client) credentials(ctx context.Context) (Credentials, error) {
 	if c.Credentials == nil {
-		if c.UserID != "" {
-			req.Header.Set("X-User-Id", c.UserID)
-		}
-		return nil
+		return Credentials{UserID: c.UserID}, nil
 	}
-	cred, err := c.Credentials(req.Context(), c.UserID)
-	if err != nil {
-		return err
-	}
+	return c.Credentials(ctx, c.UserID)
+}
+
+// authorize sets the identity headers of one request from its credentials.
+// The token is never logged.
+func (c *Client) authorize(req *http.Request, cred Credentials) {
 	if cred.UserID != "" {
 		req.Header.Set("X-User-Id", cred.UserID)
 	}
 	if cred.Bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+cred.Bearer)
 	}
-	return nil
 }
 
 func summarise(ev a2a.Event) *Result {

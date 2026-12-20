@@ -20,14 +20,17 @@ func TestBrokerCredentialsServiceAccount(t *testing.T) {
 	if err := os.WriteFile(path, []byte("sa-token\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	hook := brokerCredentials(ft, "T1", "admin@kagent.dev", a2a.FileBearer(path))
-	if c, err := hook(ctx, ""); err != nil || c.Bearer != "sa-token" || c.UserID != "" {
-		t.Errorf("unowned: %+v %v, want the ServiceAccount token and no X-User-Id", c, err)
+	const proxy = "http://kagent-oauth2-proxy.kagent.svc.cluster.local:4180"
+	hook := brokerCredentials(ft, "T1", "admin@kagent.dev", proxy, a2a.FileBearer(path))
+	// Only a person's calls go through the proxy; the ServiceAccount's and
+	// the shared user's keep the controller.
+	if c, err := hook(ctx, ""); err != nil || c.Bearer != "sa-token" || c.UserID != "" || c.GatewayURL != "" {
+		t.Errorf("unowned: %+v %v, want the ServiceAccount token, no X-User-Id, the controller", c, err)
 	}
-	if c, err := hook(ctx, "admin@kagent.dev"); err != nil || c.UserID != "admin@kagent.dev" || c.Bearer != "" {
+	if c, err := hook(ctx, "admin@kagent.dev"); err != nil || c.UserID != "admin@kagent.dev" || c.Bearer != "" || c.GatewayURL != "" {
 		t.Errorf("shared: %+v %v", c, err)
 	}
-	if c, err := hook(ctx, "UALICE"); err != nil || c.Bearer != "jwt-UALICE" {
+	if c, err := hook(ctx, "UALICE"); err != nil || c.Bearer != "jwt-UALICE" || c.GatewayURL != proxy {
 		t.Errorf("person: %+v %v", c, err)
 	}
 	if len(ft.calls) != 1 {

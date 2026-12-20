@@ -78,6 +78,12 @@ type Config struct {
 type IdentityConfig struct {
 	// BrokerURL is the broker's bot-facing API (POST /v1/token and friends).
 	BrokerURL string `json:"brokerURL"`
+	// GatewayURL, when set, is where calls made as a person go instead of
+	// gatewayURL: oauth2-proxy in front of kagent, so a person's traffic
+	// reaches kagent only through it. Calls as the bot's ServiceAccount, and
+	// as the shared user, keep going to gatewayURL, because the proxy
+	// accepts only Keycloak tokens.
+	GatewayURL string `json:"gatewayURL"`
 	// Team is the Slack workspace ID. The slack-bot binary sets it from
 	// Slack's auth.test; it is not read from the file.
 	Team string `json:"-"`
@@ -156,6 +162,7 @@ func ParseConfig(raw []byte) (*Config, error) {
 	case "perSlackUser":
 	case "identity":
 		c.Identity.BrokerURL = strings.TrimRight(strings.TrimSpace(c.Identity.BrokerURL), "/")
+		c.Identity.GatewayURL = strings.TrimRight(strings.TrimSpace(c.Identity.GatewayURL), "/")
 		if c.Identity.BrokerURL == "" {
 			return nil, fmt.Errorf("userIDMode identity needs identity.brokerURL")
 		}

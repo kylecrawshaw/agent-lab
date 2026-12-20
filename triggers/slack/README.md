@@ -240,7 +240,11 @@ With `LAB_IDENTITY` set in `.env` (`demo` or `locked`), Tilt deploys the bot
 from [`deploy/identity`](deploy/identity) and every person talks to the agents
 as themselves: the bot asks the access broker (`platform/access-broker`) for
 their company token before each call to kagent. Nobody reaches an agent
-without signing in.
+without signing in. A person's calls go through oauth2-proxy
+(`identity.gatewayURL` in [`identity.yaml`](deploy/identity/identity.yaml)),
+so their traffic reaches kagent only through it; the bot's own calls as its
+ServiceAccount, which the proxy refuses, still go to the controller
+(`gatewayURL`).
 
 What people see:
 

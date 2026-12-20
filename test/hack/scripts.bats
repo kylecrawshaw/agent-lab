@@ -222,6 +222,36 @@ copy_kagent_platform() {
   [[ "$(cat "${TMP}/kagent.calls")" == *"install --provider OpenAI"* ]]
 }
 
+@test "kagent-install.sh puts oauth2-proxy in the values only with LAB_IDENTITY" {
+  command -v jq >/dev/null || skip "needs jq"
+  stub_install_tools
+  copy_kagent_platform
+  run_kagent_install KAGENT_INSTALL_ARGS="--dry-run --output-dir ${TMP}/plan"
+  [ "$status" -eq 0 ]
+  ! grep -q 'oauth2-proxy' "${TMP}/kagent.values"
+  run_kagent_install LAB_IDENTITY=demo KAGENT_INSTALL_ARGS="--dry-run --output-dir ${TMP}/plan2"
+  [ "$status" -eq 0 ]
+  # oauth2-proxy.enabled: true, with the Secret keycloak-seed writes.
+  awk '/^oauth2-proxy:/ { o = 1 } o && /^  enabled: true$/ { e = 1 } o && /existingSecret: kagent-oidc/ { s = 1 } END { exit !(e && s) }' \
+    "${TMP}/kagent.values"
+  grep -qF 'upstream: "http://kagent-ui:8080/,http://kagent-controller:8083/agents/"' "${TMP}/kagent.values"
+}
+
+@test "kagent-install.sh moves the identity URLs to KEYCLOAK_PORT and KAGENT_UI_PORT" {
+  command -v jq >/dev/null || skip "needs jq"
+  stub_install_tools
+  copy_kagent_platform
+  run_kagent_install LAB_IDENTITY=demo KEYCLOAK_PORT=9094 KAGENT_UI_PORT=9082 \
+    KAGENT_INSTALL_ARGS="--dry-run --output-dir ${TMP}/plan"
+  [ "$status" -eq 0 ]
+  grep -qF 'oidc-issuer-url: http://localhost:9094/realms/acme' "${TMP}/kagent.values"
+  grep -qF 'login-url: http://localhost:9094/realms/acme/protocol/openid-connect/auth' "${TMP}/kagent.values"
+  grep -qF 'redirect-url: http://localhost:9082/oauth2/callback' "${TMP}/kagent.values"
+  ! grep -q 'localhost:8094\|localhost:8082' "${TMP}/kagent.values"
+  # The file in the repository is untouched.
+  grep -qF 'localhost:8094' "${TMP}/platform/kagent/values-identity.yaml"
+}
+
 @test "kagent-install.sh rejects an unknown LAB_IDENTITY before installing" {
   command -v jq >/dev/null || skip "needs jq"
   stub_install_tools

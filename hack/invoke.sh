@@ -12,7 +12,10 @@
 # token so MCP servers such as company-kb answer as them:
 #   INVOKE_AS=alice hack/invoke.sh people-ops "What is the salary band for a Senior Engineer?"
 #   KAGENT_BEARER="$(hack/token.sh bob)" hack/invoke.sh people-ops "..."
-# Either sends Authorization: Bearer <token> and X-User-Id: <the token's email>.
+# Either sends Authorization: Bearer <token> and X-User-Id: <the token's email>,
+# by default through oauth2-proxy on the UI's port (localhost:$KAGENT_UI_PORT),
+# which checks the token before kagent sees it. KAGENT_A2A_URL overrides the
+# address.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 need curl jq
@@ -23,12 +26,15 @@ prompt="$*"
 [[ "${prompt}" == "-" ]] && prompt="$(cat)"
 [[ -n "${prompt}" ]] || die "empty prompt"
 
-url="${KAGENT_A2A_URL:-http://localhost:${KAGENT_API_PORT}}/agents/${KAGENT_NAMESPACE}/${agent}"
-
 bearer="${KAGENT_BEARER:-}"
 if [[ -z "${bearer}" && -n "${INVOKE_AS:-}" ]]; then
   bearer="$("$(dirname "$0")/token.sh" "${INVOKE_AS}")" || die "no token for INVOKE_AS=${INVOKE_AS}"
 fi
+# A person's token goes through oauth2-proxy (Tilt's kagent-ui port-forward
+# with LAB_IDENTITY); without one, straight to the controller as before.
+default_url="http://localhost:${KAGENT_API_PORT}"
+[[ -z "${bearer}" ]] || default_url="http://localhost:${KAGENT_UI_PORT}"
+url="${KAGENT_A2A_URL:-${default_url}}/agents/${KAGENT_NAMESPACE}/${agent}"
 user_id="${KAGENT_USER_ID:-admin@kagent.dev}"
 if [[ -n "${bearer}" ]]; then
   # The email claim from the token's payload; the token itself never goes on

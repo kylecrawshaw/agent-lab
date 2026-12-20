@@ -367,7 +367,10 @@ func main() {
 			service = a2a.FileBearer(f)
 			log.Info("runs with no Slack requester use the ServiceAccount token", "file", f)
 		}
-		client.Credentials = brokerCredentials(broker, auth.TeamID, cfg.UserID, service)
+		client.Credentials = brokerCredentials(broker, auth.TeamID, cfg.UserID, cfg.Identity.GatewayURL, service)
+		if cfg.Identity.GatewayURL != "" {
+			log.Info("people's calls go through the proxy", "gateway", cfg.Identity.GatewayURL)
+		}
 		people = brokerIdentity{broker: broker, team: auth.TeamID}
 		log.Info("identity mode: people sign in through the access broker", "broker", cfg.Identity.BrokerURL)
 	} else if os.Getenv("KAGENT_SA_TOKEN_FILE") != "" {
@@ -540,8 +543,11 @@ type tokenSource interface {
 // bridge also uses) when there is one. The shared user, and the empty
 // subject without service, is sent as X-User-Id with no bearer, as before. A
 // person who is not signed in comes back as a2a.ErrNoCredentials wrapping
-// identity.ErrNotSignedIn.
-func brokerCredentials(broker tokenSource, team, shared string, service func(context.Context, string) (a2a.Credentials, error)) func(context.Context, string) (a2a.Credentials, error) {
+// identity.ErrNotSignedIn. A person's credentials name gateway, when set
+// (oauth2-proxy), as where their calls go; the ServiceAccount's and the
+// shared user's keep the client's gateway, the controller, because the
+// proxy refuses anything but a Keycloak token.
+func brokerCredentials(broker tokenSource, team, shared, gateway string, service func(context.Context, string) (a2a.Credentials, error)) func(context.Context, string) (a2a.Credentials, error) {
 	return func(ctx context.Context, subject string) (a2a.Credentials, error) {
 		if subject == "" && service != nil {
 			return service(ctx, subject)
@@ -559,7 +565,7 @@ func brokerCredentials(broker tokenSource, team, shared string, service func(con
 		if tok.Email == "" || tok.Access == "" {
 			return a2a.Credentials{}, errors.New("access broker: token without an email")
 		}
-		return a2a.Credentials{UserID: tok.Email, Bearer: tok.Access}, nil
+		return a2a.Credentials{UserID: tok.Email, Bearer: tok.Access, GatewayURL: gateway}, nil
 	}
 }
 
