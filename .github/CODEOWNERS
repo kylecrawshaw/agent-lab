@@ -1,0 +1,17 @@
+# Default owner. Later, more specific patterns take precedence.
+*                       @kylecrawshaw
+
+# By area
+/agents/                @kylecrawshaw
+/skills/                @kylecrawshaw
+/company/               @kylecrawshaw
+/triggers/              @kylecrawshaw
+/platform/              @kylecrawshaw
+/tools/                 @kylecrawshaw
+/hack/                  @kylecrawshaw
+/docs/                  @kylecrawshaw
+
+# CI, release and security-sensitive files
+/.github/               @kylecrawshaw
+/SECURITY.md            @kylecrawshaw
+/LICENSE                @kylecrawshaw

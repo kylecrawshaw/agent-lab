@@ -1,0 +1,32 @@
+name: New agent, skill, connector or trigger
+description: Propose something to add to the lab
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of addition is it?
+      options: [Agent, Skill, Connector, Trigger, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What should it do, and for whom?
+    validations:
+      required: true
+  - type: textarea
+    id: deps
+    attributes:
+      label: What does it need?
+      description: Tools or MCP servers, API keys, extra network access, whether writes need approval.
+  - type: textarea
+    id: test
+    attributes:
+      label: How would someone try it without real company data or production keys?
+  - type: checkboxes
+    id: pr
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to open a pull request for this
