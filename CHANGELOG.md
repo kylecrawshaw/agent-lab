@@ -19,6 +19,8 @@ tagged yet, so everything below is unreleased.
 - Release workflow for `v*` tags, `GOVERNANCE.md`, `MAINTAINERS.md`,
   `SUPPORT.md`, `.editorconfig`, `.gitattributes`, `.pre-commit-config.yaml`,
   a devcontainer.
+- Docs index, recipes, skills review criteria, roadmap; bats tests for `hack/`
+  (`make test-hack`); an `extended` workflow (weekly and on demand).
 
 ### Changed
 - GitHub Actions are pinned to commit SHAs.

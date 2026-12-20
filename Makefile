@@ -95,6 +95,10 @@ demo-clean: ## Remove the demo app
 demo-alert: ## Post demo/alert.json to the bridge's Alertmanager-style webhook
 	curl -sS --fail-with-body -H 'Content-Type: application/json' --data @demo/alert.json localhost:$(BRIDGE_PORT)/webhooks/alert | jq .
 
+.PHONY: test-hack
+test-hack: ## Run the bats tests for hack/ (no cluster; needs bats)
+	bats test/hack
+
 # Every directory with a go.mod; CI discovers them the same way.
 GO_MODULES := $(patsubst ./%/go.mod,%,$(shell find . -name go.mod -not -path ./.git/\* | sort))
 
@@ -102,6 +106,7 @@ GO_MODULES := $(patsubst ./%/go.mod,%,$(shell find . -name go.mod -not -path ./.
 test: ## Go tests, shellcheck, the skills digest check, and kustomize renders (what CI runs)
 	for m in $(GO_MODULES); do (cd $$m && go test -race ./... && go vet ./...) || exit 1; done
 	@$(MAKE) --no-print-directory skills-check
+	@if command -v bats >/dev/null; then bats test/hack; else echo "bats not installed; skipped"; fi
 	@if command -v shellcheck >/dev/null; then shellcheck -x -P hack hack/*.sh; else echo "shellcheck not installed; skipped"; fi
 	kubectl kustomize agents >/dev/null
 	kubectl kustomize triggers/bridge/deploy >/dev/null
