@@ -259,7 +259,7 @@ func (h *Handler) answer(ctx context.Context, channel, messageTS, thread string,
 
 	done := h.working(ctx, channel, thread, name, "Passing on your answer...", "Working on it...")
 	defer done()
-	res, err := h.Answer(ctx, h.userID(p.Requester), a2a.Answer{
+	ans := a2a.Answer{
 		Namespace: ns,
 		Agent:     name,
 		TaskID:    p.TaskID,
@@ -268,6 +268,15 @@ func (h *Handler) answer(ctx context.Context, channel, messageTS, thread string,
 		MessageID: messageID(channel, messageTS+"/answer"),
 		Answers:   answers,
 		Metadata:  map[string]any{"trigger": "slack", "slackChannel": channel, "slackUser": by},
+	}
+	var stream func(a2a.Observer) (*a2a.Result, error)
+	if h.AnswerStream != nil {
+		stream = func(obs a2a.Observer) (*a2a.Result, error) {
+			return h.AnswerStream(ctx, h.userID(p.Requester), ans, obs)
+		}
+	}
+	res, stopped, err := h.resume(ctx, channel, thread, p.Agent, p.Requester, stream, func() (*a2a.Result, error) {
+		return h.Answer(ctx, h.userID(p.Requester), ans)
 	})
 	if err != nil {
 		h.Log.Error("question answer failed", "agent", p.Agent, "error", err)
@@ -276,6 +285,10 @@ func (h *Handler) answer(ctx context.Context, channel, messageTS, thread string,
 	}
 	if res.ContextID != "" && !p.Handoff {
 		h.remember(channel+"/"+thread, p.Agent, res.ContextID)
+	}
+	if stopped != "" {
+		h.reply(ctx, channel, thread, stoppedNote(stopped), "")
+		return
 	}
 	h.present(ctx, channel, thread, p.Agent, p.Requester, res, p.Handoff)
 }
