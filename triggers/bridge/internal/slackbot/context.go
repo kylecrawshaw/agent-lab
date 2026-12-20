@@ -63,15 +63,24 @@ func (h *Handler) joinPreface(ctx context.Context, in Inbound, root string, know
 // 6,000 characters from the oldest end. owner is the first other person who
 // spoke. Both are empty when nobody but forUser has spoken.
 func (h *Handler) threadContext(ctx context.Context, channel, root, forUser, skipTS string) (preface, owner string) {
+	lines, owner, ok := h.threadLines(ctx, channel, root, forUser, skipTS)
+	if !ok || owner == "" {
+		return "", ""
+	}
+	return capPreface(lines), owner
+}
+
+// threadLines quotes the thread's visible text for threadContext; ok is
+// false when the thread could not be read.
+func (h *Handler) threadLines(ctx context.Context, channel, root, forUser, skipTS string) (lines []string, owner string, ok bool) {
 	msgs, err := h.Slack.ThreadText(ctx, channel, root)
 	if err != nil {
 		h.slackWarn("thread history", channel, err)
-		return "", ""
+		return nil, "", false
 	}
 	if len(msgs) > prefaceMessages {
 		msgs = msgs[len(msgs)-prefaceMessages:]
 	}
-	var lines []string
 	for _, m := range msgs {
 		if m.TS != "" && m.TS == skipTS {
 			continue
@@ -100,10 +109,7 @@ func (h *Handler) threadContext(ctx context.Context, channel, root, forUser, ski
 		}
 		lines = append(lines, quote(author+": "+text))
 	}
-	if owner == "" {
-		return "", ""
-	}
-	return capPreface(lines), owner
+	return lines, owner, true
 }
 
 // capPreface joins the header and lines, dropping the oldest lines (and

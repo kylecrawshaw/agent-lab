@@ -335,6 +335,20 @@ STUB
   grep -q ' http://localhost:8083/agents/kagent/hello$' "${TMP}/curl.calls"
 }
 
+@test "invoke.sh in locked mode needs a token and sends it without X-User-Id" {
+  identity_env
+  sed -i 's/^LAB_IDENTITY=.*/LAB_IDENTITY=locked/' "${TMP}/.env"
+  stub_lab_curl
+  PATH="${TMP}/bin:${PATH}" run env -u INVOKE_AS -u KAGENT_BEARER "${TMP}/hack/invoke.sh" hello "hi"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"LAB_IDENTITY=locked: kagent needs a person's token. Set INVOKE_AS=alice"* ]]
+  [ ! -e "${TMP}/curl.headers" ]
+  PATH="${TMP}/bin:${PATH}" INVOKE_AS=bob run "${TMP}/hack/invoke.sh" hello "hi"
+  [ "$status" -eq 0 ]
+  grep -qx 'Authorization: Bearer hdr\..*\.sig-bob' "${TMP}/curl.headers"
+  ! grep -q '^X-User-Id:' "${TMP}/curl.headers"
+}
+
 @test "demo-identity.sh refuses to run when LAB_IDENTITY is unset" {
   stub_lab_curl
   PATH="${TMP}/bin:${PATH}" run env -u LAB_IDENTITY "${TMP}/hack/demo-identity.sh"
@@ -423,4 +437,15 @@ slack_overlay() {
        END { exit !found }' <<<"${overlay}"
   # The base still sends the bot's own calls to the controller.
   ! kubectl kustomize "${BATS_TEST_DIRNAME}/../../triggers/slack/deploy" | grep -q 'kagent-oauth2-proxy'
+}
+
+@test "identity/triggers/slack-locked sets identity.tokenOnly; the demo overlay does not" {
+  command -v kubectl >/dev/null || skip "needs kubectl"
+  in_identity() { # in_identity <line>: a key under identity: in the overlay on stdin
+    awk -v want="$1" '/^[^ #]/ { in_id = ($0 == "identity:") } in_id && $0 == want { found = 1 } END { exit !found }'
+  }
+  slack_overlay identity/triggers/slack-locked | in_identity '  tokenOnly: true'
+  # Locked keeps everything the demo overlay sets.
+  slack_overlay identity/triggers/slack-locked | in_identity '  gatewayURL: http://kagent-oauth2-proxy.kagent.svc.cluster.local:4180'
+  ! slack_overlay triggers/slack/deploy/identity | grep -q 'tokenOnly'
 }

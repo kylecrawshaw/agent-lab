@@ -93,7 +93,10 @@ token: ## Print a lab access token (LAB_IDENTITY), e.g. make token USER=alice
 
 .PHONY: sessions
 sessions: ## List agent Sessions (needs the kagent-api port-forward from Tilt)
-	source hack/lib.sh && kagent agent session list
+	@source hack/lib.sh && if [[ "$$LAB_IDENTITY" == locked ]]; then \
+	  echo "LAB_IDENTITY=locked: the kagent CLI identifies callers with --user-id only and cannot send a token,"; \
+	  echo "so kagent refuses it. Sign in to the kagent UI instead and open its Sessions: http://localhost:$$KAGENT_UI_PORT"; \
+	else kagent agent session list; fi
 
 .PHONY: demo-crash
 demo-crash: ## Deploy the crash-looping demo app (fires the crashloop-triage trigger)
@@ -125,6 +128,7 @@ test: ## Go tests, shellcheck, the skills digest check, and kustomize renders (w
 	kubectl kustomize identity/triggers/bridge >/dev/null
 	kubectl kustomize triggers/slack/deploy >/dev/null
 	kubectl kustomize triggers/slack/deploy/identity >/dev/null
+	kubectl kustomize identity/triggers/slack-locked >/dev/null
 	kubectl kustomize company >/dev/null
 	kubectl kustomize platform/observability >/dev/null
 	kubectl kustomize platform/keycloak >/dev/null

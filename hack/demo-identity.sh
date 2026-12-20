@@ -7,7 +7,7 @@
 # only, so:
 #   - Alice's answer cites compensation-bands.md;
 #   - Bob's answer does not contain the band figures;
-#   - a request without a token gets no handbook tools at all, so its answer
+#   - (demo mode) a request without a token gets no handbook tools at all, so its answer
 #     uses none and contains no band figures either.
 # Exits non-zero if any of the three does not hold. Needs LAB_IDENTITY, the
 # kagent-api and keycloak port-forwards (tilt up), and keycloak-seed done.
@@ -75,11 +75,17 @@ alice="$(answer "${alice_raw}")"
 log "asking ${agent} as bob"
 bob_raw="$(ask bob)"
 bob="$(answer "${bob_raw}")"
-log "asking ${agent} with no token"
-anon_raw="$(ask -)"
-anon="$(answer "${anon_raw}")"
+# With LAB_IDENTITY=locked kagent refuses a request without a token before
+# any agent runs (make smoke-auth checks that), so there is no third answer.
+people=(alice bob)
+if [[ "${LAB_IDENTITY}" != locked ]]; then
+  log "asking ${agent} with no token"
+  anon_raw="$(ask -)"
+  anon="$(answer "${anon_raw}")"
+  people+=(anon)
+fi
 
-for who in alice bob anon; do
+for who in "${people[@]}"; do
   printf '\n\033[1m%s\033[0m\n' "${who}"
   printf '%s\n' "${!who}" | sed 's/^/  | /'
 done
@@ -89,9 +95,11 @@ check "alice's answer cites compensation-bands.md" has "${alice}" 'compensation-
 check "bob got an answer" answered "${bob}"
 check "bob's answer has no band figures" lacks "${bob}" "${band_re}"
 check "bob's answer does not cite compensation-bands.md" lacks "${bob}" 'compensation-bands'
-check "the run without a token still answered" answered "${anon}"
-check "the answer without a token has no band figures" lacks "${anon}" "${band_re}"
-check "the run without a token called no handbook tool" lacks "${anon_raw}" "${tools_re}"
+if [[ "${LAB_IDENTITY}" != locked ]]; then
+  check "the run without a token still answered" answered "${anon}"
+  check "the answer without a token has no band figures" lacks "${anon}" "${band_re}"
+  check "the run without a token called no handbook tool" lacks "${anon_raw}" "${tools_re}"
+fi
 
 if ((failures)); then
   die "${failures} check(s) failed"

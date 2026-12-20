@@ -1,0 +1,19 @@
+# LAB_IDENTITY=locked, on top of the identity overlay (identity/triggers/slack-locked
+# renders both): locked.yaml joins the bot's ConfigMap and is laid over the
+# other two files with a second --config-overlay. It sets identity.tokenOnly.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+configMapGenerator:
+  - name: slack-bot-config
+    namespace: kagent-triggers
+    behavior: merge
+    files:
+      - locked.yaml
+patches:
+  - target:
+      kind: Deployment
+      name: slack-bot
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/command/-
+        value: --config-overlay=/etc/slack-bot/locked.yaml

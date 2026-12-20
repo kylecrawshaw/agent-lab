@@ -1,0 +1,9 @@
+# triggers/slack/deploy/identity (the bot with per-person sign-in) with the
+# locked-mode component (identity.tokenOnly), for LAB_IDENTITY=locked
+# (identity/README.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../triggers/slack/deploy/identity
+components:
+  - ../../../triggers/slack/deploy/locked

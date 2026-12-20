@@ -1,0 +1,6 @@
+# Laid over base/slack.yaml and identity/identity.yaml when LAB_IDENTITY=locked.
+# kagent runs in trusted-proxy mode and knows a person only from their token:
+# the bot sends no X-User-Id beside it, and reads and decides a hand-off
+# Session as the person who asked, whom kagent makes its owner.
+identity:
+  tokenOnly: true

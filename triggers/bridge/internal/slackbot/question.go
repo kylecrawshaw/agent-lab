@@ -224,6 +224,13 @@ func (h *Handler) answer(ctx context.Context, channel, messageTS, thread string,
 		return
 	}
 	cur, err := h.Task(ctx, h.runAs(p.Requester, p.Handoff), ns, name, p.TaskID)
+	if h.orphaned(err) {
+		h.forgetQuestion(channel, thread, p.Requester, p.RequestID)
+		if h.claim("question/" + channel + "/" + messageTS) {
+			h.closeOrphan(ctx, channel, messageTS, p.Agent, p.TaskID, err)
+		}
+		return
+	}
 	if err != nil {
 		h.Log.Error("read paused task", "agent", p.Agent, "task", p.TaskID, "error", err)
 		h.reply(ctx, channel, thread, fmt.Sprintf(":warning: I couldn't read the question from `%s`: %s", p.Agent, err), "")
@@ -286,6 +293,10 @@ func (h *Handler) answer(ctx context.Context, channel, messageTS, thread string,
 	res, stopped, err := h.resume(ctx, channel, thread, p.Agent, p.Requester, stream, func() (*a2a.Result, error) {
 		return h.Answer(ctx, h.runAs(p.Requester, p.Handoff), ans)
 	})
+	if h.orphaned(err) {
+		h.closeOrphan(ctx, channel, messageTS, p.Agent, p.TaskID, err)
+		return
+	}
 	if err != nil {
 		h.Log.Error("question answer failed", "agent", p.Agent, "error", err)
 		h.reply(ctx, channel, thread, fmt.Sprintf(":warning: I couldn't send your answer to `%s`: %s", p.Agent, err), "")

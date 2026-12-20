@@ -278,14 +278,31 @@ the thread so far (the last 30 messages, at most 6,000 characters, without
 the bot's status messages) and tells him, only him: "You're joining <@alice>'s thread. I've given the agent the thread so
 far; your answers use your own access." `new` starts over only the Session of
 whoever typed it. Work the concierge hands to another agent (`code:` to
-`coder`): the concierge's `kagent-agents` server calls kagent through the
-proxy and passes the person's token on (`agents/company/identity`). kagent in
-`insecure` mode still files the child Session under its default user, since
-the runtime sends no `X-User-Id`, so the bot reads and decides hand-offs as
-the shared `userID`. Where kagent takes the owner from the token, setting
-`identity.handoffAsRequester: true` makes the bot read that Session and send
-its approvals and answers with the requester's own token, so their sign-in
-must still be valid when someone clicks.
+`coder`) is read and decided according to who kagent makes the owner of the
+child Session. The concierge's `kagent-agents` server calls kagent through
+the proxy and passes the person's token on (`agents/company/identity`). With
+`LAB_IDENTITY=locked` (`identity.tokenOnly`, below) kagent takes the owner
+from that token, so the child is the person's: the bot reads it and sends
+its approvals and answers with the requester's own token, and their sign-in
+must still be valid when someone clicks. In `demo` mode kagent reads only
+`X-User-Id`, which the runtime does not send, so the child belongs to the
+shared `userID`, and the bot reads and decides it as that user.
+
+**Tokens, not headers.** In `demo` mode a person's request carries their
+token and their email as `X-User-Id`: kagent is still `insecure` and reads
+only the header, so it files each person's Sessions under their email, while
+company-kb and the proxy go by the token. With `LAB_IDENTITY=locked` kagent
+runs in `trusted-proxy` mode and knows the caller only from the token, so
+the bot sends the token alone: Tilt deploys it from
+[`identity/triggers/slack-locked`](../../identity/triggers/slack-locked),
+which adds [`deploy/locked`](deploy/locked) and its `identity.tokenOnly:
+true`. The ServiceAccount's requests never carry `X-User-Id`. A thread
+started before a switch of mode belongs to another kagent owner and cannot be
+continued: the bot then starts a new conversation with the thread so far,
+tells the person in one line (_I couldn't continue your earlier conversation
+with ..._), and carries on there. An approval or question card from before
+the switch can no longer be decided; clicking it replaces the card with
+_This request belongs to an earlier conversation ... Ask again._
 
 **Runs nobody in Slack started.** The trigger bridge sends kagent a token of
 its Kubernetes ServiceAccount (audience `kagent-invocation`) instead of a

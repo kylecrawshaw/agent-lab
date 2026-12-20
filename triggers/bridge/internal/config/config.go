@@ -21,9 +21,11 @@ import (
 type Config struct {
 	// GatewayURL is kagent's A2A gateway, normally the kagent-controller Service.
 	GatewayURL string `json:"gatewayURL"`
-	// UserID is sent as X-User-Id. kagent's default (unsecured) auth provider
-	// attributes Sessions to this user, so they show up in the UI for it.
-	// Ignored when TokenFile is set.
+	// UserID is sent as X-User-Id. In kagent's insecure auth mode, the
+	// default, the header names the caller, so Sessions are attributed to
+	// this user and show up in the UI for it. In trusted-proxy mode
+	// (LAB_IDENTITY=locked) kagent ignores the header and needs a verified
+	// token: set TokenFile. Ignored when TokenFile is set.
 	UserID string `json:"userID"`
 	// TokenFile is a projected ServiceAccount token (audience
 	// kagent-invocation), read before every request and sent as the bearer

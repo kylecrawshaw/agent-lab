@@ -261,3 +261,23 @@ copy_kagent_platform() {
   [[ "$output" == *"LAB_IDENTITY must be empty, demo or locked"* ]]
   [ ! -e "${TMP}/kagent.calls" ]
 }
+
+@test "kagent-install.sh with LAB_IDENTITY=locked adds values-locked.yaml last" {
+  command -v jq >/dev/null || skip "needs jq"
+  stub_install_tools
+  copy_kagent_platform
+  run_kagent_install LAB_IDENTITY=locked KAGENT_INSTALL_ARGS="--dry-run --output-dir ${TMP}/plan"
+  [ "$status" -eq 0 ]
+  [ "$(values_order)" = "values.yaml values-identity.yaml values-locked.yaml" ]
+  grep -q '^ *mode: trusted-proxy$' "${TMP}/kagent.values"
+  grep -q '^ *userIdClaim: email$' "${TMP}/kagent.values"
+}
+
+@test "kagent-install.sh in demo mode leaves kagent insecure" {
+  command -v jq >/dev/null || skip "needs jq"
+  stub_install_tools
+  copy_kagent_platform
+  run_kagent_install LAB_IDENTITY=demo KAGENT_INSTALL_ARGS="--dry-run --output-dir ${TMP}/plan"
+  [ "$status" -eq 0 ]
+  ! grep -q 'trusted-proxy' "${TMP}/kagent.values"
+}

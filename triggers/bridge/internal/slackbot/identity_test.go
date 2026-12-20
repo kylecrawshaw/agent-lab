@@ -127,7 +127,7 @@ func identitySetup(t *testing.T) (*Handler, *fakeSlack, *fakeKagent, *fakeBroker
 	}))
 	t.Cleanup(srv.Close)
 	client := func(userID string) *a2a.Client {
-		return &a2a.Client{GatewayURL: srv.URL, UserID: userID, Credentials: fb.credentials}
+		return &a2a.Client{GatewayURL: srv.URL, UserID: userID, Credentials: fb.credentials, TokenOnly: h.Config.Identity.TokenOnly}
 	}
 	h.Send = func(ctx context.Context, userID string, req a2a.Request) (*a2a.Result, error) {
 		return client(userID).Send(ctx, req)

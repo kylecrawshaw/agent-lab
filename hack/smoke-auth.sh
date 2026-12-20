@@ -15,6 +15,15 @@
 # exits non-zero if any case failed. Needs the keycloak port-forward and
 # keycloak-seed done.
 #
+# With LAB_IDENTITY=locked it adds the cases that only hold once kagent runs
+# trusted-proxy: X-User-Id alone and an unsigned JWT are refused (on the UI's
+# and the API's local port), Bob cannot read Alice's tasks, a webhook run of
+# the trigger bridge still completes, and hack/demo-identity.sh still passes.
+# Not covered, by hand: Slack (the same question as Alice and as Bob), and
+# offboarding (hack/keycloak.sh --access-ttl 120, disable alice in the
+# Keycloak admin console, and within 2 minutes her next Slack message asks
+# her to sign in again).
+#
 # The expired-token case waits for one of alice's tokens to expire, so it runs
 # only when tokens are short-lived: hack/keycloak.sh --access-ttl 120 first,
 # and plain hack/keycloak.sh afterwards.
@@ -61,11 +70,14 @@ b64url() { base64 | tr -d '\n=' | tr '/+' '_-'; }
 # headers <token|->: request headers, one per line, sent to curl on stdin so
 # that no token is visible in ps. In demo mode kagent still runs insecure and
 # takes the user from X-User-Id, so a person's request carries their email
-# there too, as the Slack bot's does.
+# there too, as the Slack bot's does; in locked mode the token goes alone, as
+# the bot's does with identity.tokenOnly.
 # With shared=1 set, a demo-mode request leaves X-User-Id out, so kagent
 # takes it as its default user.
+# extra, when set, is one more header line.
 headers() {
   printf '%s\n' 'Content-Type: application/json' 'A2A-Version: 1.0'
+  [[ -z "${extra:-}" ]] || printf '%s\n' "${extra}"
   [[ "$1" == - ]] && return 0
   printf 'Authorization: Bearer %s\n' "$1"
   if [[ "${LAB_IDENTITY}" != locked && -z "${shared:-}" ]]; then
@@ -78,7 +90,7 @@ headers() {
 send() {
   local code
   code="$(headers "$1" | curl -sS -o "${work}/body" -w '%{http_code}' --max-time "${SMOKE_TIMEOUT:-600}" \
-    -H 'Accept: application/json' -H @- -d "$3" "${proxy}$2" 2>/dev/null)" || true
+    -H 'Accept: application/json' -H @- -d "$3" "${base:-${proxy}}$2" 2>/dev/null)" || true
   printf '%s' "${code:-000}"
 }
 
@@ -100,6 +112,7 @@ body() { cat "${work}/body" 2>/dev/null || true; }
 get_task() {
   send "$1" "/agents/${ns}/$2" "$(jq -nc --arg t "$3" '{jsonrpc: "2.0", id: "smoke-get", method: "GetTask", params: {id: $t}}')" >"${work}/status"
 }
+not() { ! "$@"; }
 readable() {
   if [[ "$(status)" == 200 ]] && jq -e '(.result.id // .result.task.id) and (.error | not)' "${work}/body" >/dev/null 2>&1; then
     return 0
@@ -199,6 +212,7 @@ log "proxy ${proxy} (LAB_IDENTITY=${LAB_IDENTITY})"
 echo "proxy"
 ask "${alice}" hello "Reply with the single word ok."
 check "alice's token reaches /agents/${ns}/hello and gets a task" answered
+alice_task="$(jq -r '.result.task.id // empty' "${work}/body" 2>/dev/null || true)"
 
 ask - hello "Reply with the single word ok."
 check "a request with no token is refused" refused
@@ -329,6 +343,51 @@ else
       shared=1 get_task "${alice}" "${target}" "${child_task}"
       check "the hand-off's task belongs to the shared identity (demo mode; alice's from locked)" readable
     fi
+  fi
+fi
+
+# --- locked: kagent trusts only checked tokens ---------------------------------
+
+if [[ "${LAB_IDENTITY}" == locked ]]; then
+  echo "locked"
+  bob="$("${HERE}/token.sh" bob)" || die "no token for bob"
+  api="http://localhost:${KAGENT_API_PORT}"
+  for b in "${proxy}" "${api}"; do
+    base="${b}" extra="X-User-Id: $(claim "${alice}" email)" ask - hello "Reply with the single word ok."
+    check "X-User-Id alone is refused on ${b}" refused
+  done
+  unsigned="$(printf '{"alg":"none","typ":"JWT"}' | b64url).$(cut -d. -f2 <<<"${alice}")."
+  ask "${unsigned}" hello "Reply with the single word ok."
+  check "an unsigned JWT with alice's claims is refused" refused
+
+  if [[ -n "${alice_task}" ]]; then
+    get_task "${alice}" hello "${alice_task}"
+    check "alice can read her own task" readable
+    get_task "${bob}" hello "${alice_task}"
+    detail="bob read it: HTTP $(status)"
+    check "bob cannot read alice's task" not readable
+  else
+    skip "bob cannot read alice's task" "alice got no task"
+  fi
+  if [[ -n "${child_task:-}" ]]; then
+    get_task "${bob}" "${target}" "${child_task}"
+    detail="bob read it: HTTP $(status)"
+    check "bob cannot read alice's hand-off" not readable
+  fi
+
+  # The bridge calls the controller with its ServiceAccount token, not
+  # through the proxy (docs/security.md, Who owns a webhook run).
+  code="$(curl -sS -o "${work}/body" -w '%{http_code}' --max-time "${SMOKE_TIMEOUT:-600}" \
+    -d 'Reply with the single word ok.' "http://localhost:${BRIDGE_PORT}/webhooks/ask?wait=true" </dev/null 2>/dev/null)" || true
+  printf '%s' "${code:-000}" >"${work}/status"
+  detail="HTTP $(status): $(body | head -c 300)"
+  check "a trigger-bridge webhook run (ask) still completes" test "$(status)" = 200
+
+  log "hack/demo-identity.sh"
+  if "${HERE}/demo-identity.sh" >"${work}/demo" 2>&1; then
+    pass "alice and bob still get different answers (hack/demo-identity.sh)"
+  else
+    fail "alice and bob still get different answers (hack/demo-identity.sh)" "$(grep -a FAIL "${work}/demo" | head -n3 | paste -sd';' -)"
   fi
 fi
 

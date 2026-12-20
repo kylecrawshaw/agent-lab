@@ -9,6 +9,3 @@ userIDMode: identity
 identity:
   brokerURL: http://access-broker.access-broker.svc.cluster.local:8080
   gatewayURL: http://kagent-oauth2-proxy.kagent.svc.cluster.local:4180
-  # Not identity.handoffAsRequester: in this mode kagent is insecure and
-  # files a hand-off Session under its default user, because the runtime
-  # sends no X-User-Id, so the bot reads and decides it as userID.

@@ -15,7 +15,8 @@
 # Either sends Authorization: Bearer <token> and X-User-Id: <the token's email>,
 # by default through oauth2-proxy on the UI's port (localhost:$KAGENT_UI_PORT),
 # which checks the token before kagent sees it. KAGENT_A2A_URL overrides the
-# address.
+# address. With LAB_IDENTITY=locked kagent takes the user from the token
+# alone, so a token is required and X-User-Id is not sent.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 need curl jq
@@ -29,6 +30,9 @@ prompt="$*"
 bearer="${KAGENT_BEARER:-}"
 if [[ -z "${bearer}" && -n "${INVOKE_AS:-}" ]]; then
   bearer="$("$(dirname "$0")/token.sh" "${INVOKE_AS}")" || die "no token for INVOKE_AS=${INVOKE_AS}"
+fi
+if [[ "${LAB_IDENTITY:-}" == locked && -z "${bearer}" ]]; then
+  die "LAB_IDENTITY=locked: kagent needs a person's token. Set INVOKE_AS=alice (or bob), or KAGENT_BEARER (docs/identity.md)"
 fi
 # A person's token goes through oauth2-proxy (Tilt's kagent-ui port-forward
 # with LAB_IDENTITY); without one, straight to the controller as before.
@@ -45,8 +49,10 @@ if [[ -n "${bearer}" ]]; then
   [[ -n "${user_id}" ]] || die "the token has no email claim"
 fi
 # Headers go to curl on stdin (-H @-), so a bearer is not visible in ps.
+# In locked mode kagent ignores X-User-Id, so a token goes alone.
 headers="X-User-Id: ${user_id}"
 [[ -z "${bearer}" ]] || headers+=$'\n'"Authorization: Bearer ${bearer}"
+[[ "${LAB_IDENTITY:-}" != locked ]] || headers="Authorization: Bearer ${bearer}"
 id="cli-$(date +%s)-${RANDOM}"
 body="$(jq -n --arg id "${id}" --arg text "${prompt}" '{
   jsonrpc: "2.0", id: $id, method: "SendMessage",

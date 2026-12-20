@@ -65,7 +65,7 @@ jobs:
                    platform/observability agents/company agents/connectors/*/ \
                    platform/keycloak platform/access-broker/deploy \
                    triggers/slack/deploy/identity identity/company identity/agents/company \
-                   identity/triggers/bridge; do
+                   identity/triggers/bridge identity/triggers/slack-locked; do
             echo "kubectl kustomize $d"
             kubectl kustomize "$d" >/dev/null
           done

@@ -84,5 +84,14 @@ tagged yet, so everything below is unreleased.
   `LAB_IDENTITY=locked` the child Session belongs to that person.
   `make smoke-auth` checks a hand-off as Alice. See `docs/identity.md`.
 - Slack bot (identity mode): new setting `identity.handoffAsRequester`, off by default and not set by the identity overlay. With it, a Session the concierge starts on another Agent with `invoke_agent` is read, approved and answered with the requester's own token, for a kagent that takes the child's owner from the token the concierge passes through the proxy. Without it (demo mode, kagent insecure) hand-offs stay with the shared user, as before.
+- `LAB_IDENTITY=locked` switches kagent to `trusted-proxy` behind oauth2-proxy
+  (`platform/kagent/values-locked.yaml`, `userIdClaim: email`): a header alone
+  no longer selects a user. In that mode Tilt's `kagent-api` port-forward is
+  oauth2-proxy too, `hack/invoke.sh` and the Tilt buttons send a person's
+  token (`INVOKE_AS=alice`), `make sessions` points to the UI, and
+  `make smoke-auth` adds the locked-mode cases. See `docs/security.md`
+  (Front door) and `docs/troubleshooting.md`.
+- Slack bot: new setting `identity.tokenOnly`, on only with `LAB_IDENTITY=locked` (`identity/triggers/slack-locked`, which adds the `triggers/slack/deploy/locked` component; `--config-overlay` may now be given more than once). With it a person's request carries their bearer token alone, no `X-User-Id`, as kagent's `trusted-proxy` mode requires, and hand-off Sessions are read and decided as the requester (replacing `identity.handoffAsRequester`). In demo mode the email still goes as `X-User-Id` beside the token, so kagent files each person's Sessions under them, and hand-offs stay with the shared user. ServiceAccount requests never send `X-User-Id`.
+- Slack bot (identity mode): when kagent refuses to continue a person's Session (TASK_NOT_FOUND or UNAUTHORIZED, `a2a.IsNotOwner`), as it does for threads started before a switch of mode, the bot forgets it, tells the person in one line, and sends the message once more as a new Session with the thread so far and a new `messageId`. An approval or question card from such a Session is replaced with one line saying it belongs to an earlier conversation and to ask again.
 
 [Unreleased]: https://github.com/kylecrawshaw/agent-lab/commits/main
