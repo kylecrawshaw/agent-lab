@@ -26,7 +26,7 @@ You only need it if you are going to run the lab.
 
 - `go test -race` and `go vet` in `triggers/bridge`, `company/mcp-kb`,
   `company/mcp-studio` and `tools/skillpack`
-- `shellcheck` on `hack/*.sh`
+- `shellcheck` on `hack/*.sh`, and `bats test/hack` when bats is installed
 - `make skills-check`, which fails if `skills/` and the pinned digest disagree
 - `kubectl kustomize` renders of every kustomization
 
@@ -39,7 +39,7 @@ Run `gofmt -w` on Go files you change.
 | You change | Verified by | Cluster needed? |
 |---|---|---|
 | Go code in `triggers/bridge`, `company/*`, `tools/skillpack` | unit tests (`make test`) | No |
-| `hack/*.sh` | `shellcheck` (`make test`) | No for lint; yes to exercise them |
+| `hack/*.sh` | `shellcheck` and `bats test/hack` (`make test`) | No for lint and the bats tests; yes to exercise the scripts for real |
 | Kustomize / manifests under `agents/`, `platform/`, `triggers/`, `company/` | `kubectl kustomize` render | No to render; yes to confirm they apply and agents behave |
 | Agent prompts, tools and connectors | `make invoke` against a running lab | Yes (and a model API key, and real keys for connectors) |
 | `skills/` | `make skills`, then try the skill with an agent | Digest: no. Behaviour: yes |
@@ -67,6 +67,7 @@ pull request. (No registry push happens; Tilt pushes when you run the lab.)
 - Write commit subjects in the imperative, short, and explain *why* in the
   body when it is not obvious ("Poll PR checks instead of waiting on webhooks").
 - Update the README or the relevant folder README when you change behaviour.
+- Adding an agent, skill, connector or trigger? See [docs/recipes.md](docs/recipes.md) and, for skills, [docs/skills-review.md](docs/skills-review.md).
 - Add or update tests for Go changes.
 - Fill in the pull request template: say what you ran and what you did not.
 - CODEOWNERS requests review automatically; CI must pass before merge. See

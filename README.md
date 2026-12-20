@@ -1,5 +1,10 @@
 # agent-lab
 
+[![test](https://github.com/kylecrawshaw/agent-lab/actions/workflows/test.yaml/badge.svg)](https://github.com/kylecrawshaw/agent-lab/actions/workflows/test.yaml)
+[![lint](https://github.com/kylecrawshaw/agent-lab/actions/workflows/lint.yaml/badge.svg)](https://github.com/kylecrawshaw/agent-lab/actions/workflows/lint.yaml)
+[![security](https://github.com/kylecrawshaw/agent-lab/actions/workflows/security.yaml/badge.svg)](https://github.com/kylecrawshaw/agent-lab/actions/workflows/security.yaml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 A local lab for running AI agents on Kubernetes with
 [kagent](https://kagent.dev) and [Agent Substrate](https://github.com/kagent-dev/substrate),
 on minikube, driven by [Tilt](https://tilt.dev). It is meant as a base to
@@ -16,7 +21,8 @@ It has two sets of examples:
   people in Slack. See [Company agents](#company-agents-slack-connectors-and-skills).
 
 > **Contributing?** Most changes need no cluster: `make test` mirrors what CI runs.
-> Start with [CONTRIBUTING.md](CONTRIBUTING.md); ideas for a first change are in
+> Start with [CONTRIBUTING.md](CONTRIBUTING.md). The [docs index](docs/README.md) has recipes for
+> adding an agent, skill, connector or trigger; ideas for a first change are in
 > [docs/good-first-issues.md](docs/good-first-issues.md).
 
 **How the pieces fit.** kagent decides *what* an agent does: Agents, their
@@ -297,6 +303,8 @@ you made a cluster before the rename, remove it with `minikube delete -p inferen
 
 ## Where to experiment next
 
+Step-by-step versions of the first few are in [docs/recipes.md](docs/recipes.md).
+
 - **Your own agent:** copy `agents/hello/`, change the system prompt, add it to
   `agents/kustomization.yaml` and to the `objects` list of the `agents`
   resource in the `Tiltfile`.
@@ -329,7 +337,7 @@ you made a cluster before the rename, remove it with `minikube delete -p inferen
 Tiltfile                     dev loop: cluster check, install, agents, bridge, demo
 Makefile                     shortcuts; `make help`
 .env.example                 model keys and overrides (copy to .env, gitignored)
-docs/                        architecture, troubleshooting, maintainer notes
+docs/                        index, architecture, recipes, troubleshooting, security, releasing
 hack/                        cluster-up/down, kagent install/uninstall, invoke, port-forward, ate
 platform/kagent/             kagent CLI config (pinned versions) and chart values
 platform/observability/      Grafana stack (Loki, Tempo, Prometheus), Alloy, mcp-grafana
@@ -343,6 +351,7 @@ tools/skillpack/             packs a skills library into a reproducible OCI imag
 triggers/bridge/             Go service: Kubernetes Events and webhooks -> A2A (and the slack-bot binary)
 triggers/slack/              Slack app manifest and slack-bot config
 demo/                        crash-looping app and a sample Alertmanager payload
+test/hack/                   bats tests for the hack/ scripts
 ```
 
 ## Troubleshooting
