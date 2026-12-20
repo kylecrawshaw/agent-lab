@@ -24,17 +24,21 @@ spec:
   timeout: 15m
   sseReadTimeout: 15m
 ---
-# The concierge runs on Claude Haiku, using the kagent-anthropic Secret that
-# hack/kagent-install.sh creates from ANTHROPIC_API_KEY in .env.
+# The concierge runs on Claude Haiku through OpenRouter: the OpenAI provider
+# pointed at OpenRouter, with the kagent-openrouter Secret (OPENROUTER_API_KEY
+# in .env). See agents/models/openrouter.yaml.
 apiVersion: api.kagent.dev/v1alpha3
 kind: ModelConfig
 metadata:
   name: concierge-haiku
 spec:
-  provider: Anthropic
-  model: claude-haiku-4-5
-  apiKeySecret: kagent-anthropic
-  apiKeySecretKey: ANTHROPIC_API_KEY
+  provider: OpenAI
+  model: anthropic/claude-haiku-4.5
+  apiKeySecret: kagent-openrouter
+  apiKeySecretKey: OPENROUTER_API_KEY
+  openAI:
+    baseUrl: https://openrouter.ai/api/v1
+    apiFormat: responses
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: AgentTemplate
