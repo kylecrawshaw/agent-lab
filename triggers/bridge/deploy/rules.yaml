@@ -3,6 +3,7 @@
 # Prompts are Go text/templates. Event rules see .Type .Reason .Note .Kind
 # .Namespace .Name .FieldPath .Count .Reporter .Time .Rule. Webhook rules see
 # .Body (the JSON body, decoded), .Raw (the body as text), .Query and .Rule.
+# Poll rules see .Rule and .Time.
 #
 # Tilt turns this file into a ConfigMap and restarts the bridge when it changes.
 gatewayURL: http://kagent-controller.kagent.svc.cluster.local:8083
@@ -69,3 +70,17 @@ webhooks:
       {{- else }}
       {{ .Raw }}
       {{- end }}
+
+# Timers: send the prompt to the agent every `interval` (default 5m, minimum
+# 30s), each time in a new Session. This one polls all checks on a repository's
+# open pull requests through the GitHub connector, so it needs GITHUB_TOKEN in
+# .env (with Checks and Commit statuses read access). Uncomment it and set the
+# repository; leave it off otherwise, because the agent only exists while the
+# connector is on and every run calls your model.
+polls: []
+#  - name: pr-checks
+#    agent: kagent/pr-checks-watcher
+#    interval: 5m
+#    prompt: |
+#      Report the checks on all open pull requests in owner/name.
+#      It is {{ .Time }}.

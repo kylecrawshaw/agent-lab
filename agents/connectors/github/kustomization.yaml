@@ -5,5 +5,6 @@ namespace: kagent
 resources:
   - github.yaml
   - coder.yaml
+  - pr-checks.yaml
 components:
   - ../../skills-library
