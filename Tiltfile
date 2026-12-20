@@ -323,7 +323,8 @@ if ENV.get('SLACK_BOT_TOKEN') and ENV.get('SLACK_APP_TOKEN'):
     k8s_yaml(slack_yaml)
     k8s_resource(
         'slack-bot',
-        objects=objects_of(slack_yaml),
+        # Tilt groups the Service with the Deployment it selects.
+        objects=objects_of(slack_yaml, skip_kinds=('Deployment', 'Service')),
         resource_deps=['secrets', 'trigger-bridge', 'company-agents'],
         labels=['triggers'],
     )
