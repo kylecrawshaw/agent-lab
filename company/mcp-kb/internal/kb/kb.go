@@ -5,6 +5,16 @@
 // Google Drive, a docs site). The point is the shape: an MCP server inside the
 // cluster that agents reach with no credentials of their own, so the people,
 // finance, IT and marketing agents work out of the box.
+//
+// A page can be restricted to groups with a front matter block at the very
+// top of the file:
+//
+//	---
+//	groups: [people-ops]
+//	---
+//
+// Every lookup takes a Viewer. A restricted page is visible only to a viewer
+// in one of its groups; to everyone else it does not exist.
 package kb
 
 import (
@@ -23,8 +33,24 @@ type Page struct {
 	Title string `json:"title"`
 	// Summary is the first paragraph after the title.
 	Summary string `json:"summary,omitempty"`
-	Body    string `json:"-"`
+	// Body is the page text with any front matter removed.
+	Body string `json:"-"`
+	// Groups restricts the page to viewers in at least one of these groups.
+	// Empty means every viewer, signed in or not, may read it.
+	Groups []string `json:"-"`
 }
+
+// Viewer is the caller a lookup is made for. The zero Viewer is an anonymous
+// caller, who sees only unrestricted pages.
+type Viewer struct {
+	Authenticated bool
+	Subject       string
+	Email         string
+	Groups        []string
+}
+
+// Anonymous is the viewer of a request that carried no token.
+var Anonymous = Viewer{}
 
 // Hit is one search result.
 type Hit struct {
@@ -78,20 +104,55 @@ func FromMap(files map[string]string) *KB {
 	return k
 }
 
-func (k *KB) add(path, body string) {
+func (k *KB) add(path, raw string) {
+	groups, body := frontMatter(raw)
 	title, summary := headline(body)
 	if title == "" {
 		title = strings.TrimSuffix(path, ".md")
 	}
-	k.pages[path] = &Page{Path: path, Title: title, Summary: summary, Body: body}
+	k.pages[path] = &Page{Path: path, Title: title, Summary: summary, Body: body, Groups: groups}
 	k.order = append(k.order, path)
 }
 
-// List returns every page without its body.
-func (k *KB) List() []Page {
+// Len is the number of loaded pages, restricted ones included.
+func (k *KB) Len() int { return len(k.order) }
+
+// Restricted is the number of loaded pages that carry groups.
+func (k *KB) Restricted() int {
+	n := 0
+	for _, p := range k.pages {
+		if len(p.Groups) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// visible reports whether v may see p: a page without groups is open to
+// everyone; otherwise v needs at least one of the page's groups.
+func (k *KB) visible(p *Page, v Viewer) bool {
+	if len(p.Groups) == 0 {
+		return true
+	}
+	for _, want := range p.Groups {
+		for _, have := range v.Groups {
+			if have == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// List returns every page v may see, without its body.
+func (k *KB) List(v Viewer) []Page {
 	out := make([]Page, 0, len(k.order))
-	for _, p := range k.order {
-		pg := *k.pages[p]
+	for _, path := range k.order {
+		p := k.pages[path]
+		if !k.visible(p, v) {
+			continue
+		}
+		pg := *p
 		pg.Body = ""
 		out = append(out, pg)
 	}
@@ -99,19 +160,23 @@ func (k *KB) List() []Page {
 }
 
 // Read returns one page by path. Only loaded pages can be read, so a path
-// can never escape the handbook directory.
-func (k *KB) Read(path string) (*Page, bool) {
+// can never escape the handbook directory. A page v may not see is reported
+// exactly like a missing one, so its existence does not leak.
+func (k *KB) Read(v Viewer, path string) (*Page, bool) {
 	path = strings.TrimPrefix(strings.TrimSpace(path), "/")
 	if !strings.HasSuffix(path, ".md") {
 		path += ".md"
 	}
 	p, ok := k.pages[path]
-	return p, ok
+	if !ok || !k.visible(p, v) {
+		return nil, false
+	}
+	return p, true
 }
 
-// Search ranks pages by how often the query terms appear, weighting the title,
-// and returns the best line of each page as a snippet.
-func (k *KB) Search(query string, limit int) []Hit {
+// Search ranks the pages v may see by how often the query terms appear,
+// weighting the title, and returns the best line of each page as a snippet.
+func (k *KB) Search(v Viewer, query string, limit int) []Hit {
 	terms := tokens(query)
 	if len(terms) == 0 {
 		return nil
@@ -122,6 +187,9 @@ func (k *KB) Search(query string, limit int) []Hit {
 	var hits []Hit
 	for _, path := range k.order {
 		p := k.pages[path]
+		if !k.visible(p, v) {
+			continue
+		}
 		titleToks := tokens(p.Title)
 		score := 0.0
 		for _, t := range terms {
@@ -163,6 +231,71 @@ func (k *KB) Search(query string, limit int) []Hit {
 		hits = hits[:limit]
 	}
 	return hits
+}
+
+// frontMatter splits an optional front matter block off the top of a page
+// and returns the groups it names and the rest of the page. The block starts
+// with a "---" line on the first line of the file and ends at the next "---"
+// line. Only the groups key is read; it takes a flow list (groups: [a, b]), a
+// block list (groups: then "- a" lines) or a single name (groups: a). A page
+// whose first line is not "---", or whose block never closes, has no front
+// matter and is returned unchanged.
+func frontMatter(raw string) (groups []string, body string) {
+	text := strings.TrimPrefix(raw, "\ufeff")
+	lines := strings.SplitAfter(text, "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+		return nil, raw
+	}
+	end := -1
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "---" {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return nil, raw
+	}
+	inGroups := false
+	for _, line := range lines[1:end] {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if inGroups && strings.HasPrefix(trimmed, "- ") {
+			groups = appendGroup(groups, strings.TrimPrefix(trimmed, "- "))
+			continue
+		}
+		inGroups = false
+		key, value, ok := strings.Cut(trimmed, ":")
+		if !ok || strings.TrimSpace(key) != "groups" {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		switch {
+		case value == "":
+			inGroups = true
+		case strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]"):
+			for _, g := range strings.Split(value[1:len(value)-1], ",") {
+				groups = appendGroup(groups, g)
+			}
+		default:
+			groups = appendGroup(groups, value)
+		}
+	}
+	body = strings.TrimLeft(strings.Join(lines[end+1:], ""), "\r\n")
+	return groups, body
+}
+
+// appendGroup adds one group name, without quotes or a leading slash (the
+// form Keycloak uses when full group paths are on), skipping empty names.
+func appendGroup(groups []string, g string) []string {
+	g = strings.Trim(strings.TrimSpace(g), `"'`)
+	g = strings.TrimPrefix(g, "/")
+	if g == "" {
+		return groups
+	}
+	return append(groups, g)
 }
 
 func headline(body string) (title, summary string) {
