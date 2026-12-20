@@ -24,6 +24,18 @@ spec:
   timeout: 15m
   sseReadTimeout: 15m
 ---
+# The concierge runs on Claude Haiku, using the kagent-anthropic Secret that
+# hack/kagent-install.sh creates from ANTHROPIC_API_KEY in .env.
+apiVersion: api.kagent.dev/v1alpha3
+kind: ModelConfig
+metadata:
+  name: concierge-haiku
+spec:
+  provider: Anthropic
+  model: claude-haiku-4-5
+  apiKeySecret: kagent-anthropic
+  apiKeySecretKey: ANTHROPIC_API_KEY
+---
 apiVersion: api.kagent.dev/v1alpha3
 kind: AgentTemplate
 metadata:
@@ -33,7 +45,7 @@ metadata:
 spec:
   description: Front door for Acme Co. employees; routes questions to People Ops, Finance, IT or Marketing.
   modelConfig:
-    name: default-model-config
+    name: concierge-haiku
   systemPrompt: |
     You are the Acme Co. internal assistant in Slack. Decide which team owns
     each question and ask that team's tool, passing the question in full:
