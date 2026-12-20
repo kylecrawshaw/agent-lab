@@ -76,9 +76,9 @@ func (s slackAPI) SetTitle(ctx context.Context, channel, threadTS, title string)
 	})
 }
 
-func (s slackAPI) SetStatus(ctx context.Context, channel, threadTS, status string) error {
+func (s slackAPI) SetStatus(ctx context.Context, channel, threadTS, status string, loading []string) error {
 	return s.api.SetAssistantThreadsStatusContext(ctx, slack.AssistantThreadsSetStatusParameters{
-		ChannelID: channel, ThreadTS: threadTS, Status: status,
+		ChannelID: channel, ThreadTS: threadTS, Status: status, LoadingMessages: loading,
 	})
 }
 
@@ -94,7 +94,7 @@ func main() {
 	configPath := flag.String("config", "/etc/slack-bot/slack.yaml", "slack-bot config")
 	health := flag.String("health", ":8080", "health endpoint address")
 	flag.Parse()
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel(os.Getenv("LOG_LEVEL"))}))
 
 	cfg, err := slackbot.LoadConfig(*configPath)
 	if err != nil {
@@ -193,6 +193,15 @@ func main() {
 		log.Error("socket mode", "error", err)
 		os.Exit(1)
 	}
+}
+
+// logLevel reads LOG_LEVEL (debug, info, warn, error); anything else is info.
+func logLevel(s string) slog.Level {
+	var l slog.Level
+	if err := l.UnmarshalText([]byte(strings.TrimSpace(s))); err != nil {
+		return slog.LevelInfo
+	}
+	return l
 }
 
 func toInbound(data any, botUserID string) (slackbot.Inbound, bool) {

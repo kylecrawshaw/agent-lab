@@ -55,3 +55,9 @@ threadTTL: 24h
 # bot's memory, so a restart drops them (the buttons keep working).
 #approvalReminderAfter: 15m
 #approvalTimeout: 2h
+
+# Lines Slack rotates under a thread while an agent works (at most 10).
+# "{agent}" becomes the agent's name. Empty uses a short default.
+#loadingMessages:
+#  - Asking {agent}...
+#  - "{agent} is working on it..."

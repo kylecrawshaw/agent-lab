@@ -275,6 +275,13 @@ func (h *Handler) decide(ctx context.Context, channel, messageTS, thread string,
 	// The audit record: who decided what, on which Session and task, and when.
 	h.Log.Info("approval decision", "user", by, "requester", p.Requester, "agent", p.Agent,
 		"session_id", p.ContextID, "task_id", p.TaskID, "decision", decisionWord(approved), "at", h.now().UTC().Format(time.RFC3339))
+	// The run resumes now and can take a while: show that it is working.
+	line := "Running the approved call..."
+	if !approved {
+		line = "Telling the agent it was rejected..."
+	}
+	done := h.working(ctx, channel, thread, name, line, "Working on it...")
+	defer done()
 	// The decision runs as the user who started the run: kagent ties a Session
 	// to its user, and with perSlackUser that is the requester, not the clicker.
 	res, err := h.Respond(ctx, h.userID(p.Requester), a2a.Response{
