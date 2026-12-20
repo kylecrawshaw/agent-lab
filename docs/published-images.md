@@ -9,7 +9,7 @@
 - pull requests build the images for both `linux/amd64` and `linux/arm64`
   but do not push.
 
-To cut a release: `git tag v0.1.0 && git push origin v0.1.0`.
+To cut a release, follow [releasing.md](releasing.md).
 
 The manifests keep bare image names so Tilt can substitute its local builds. To
 deploy the published images without Tilt, override them in your own

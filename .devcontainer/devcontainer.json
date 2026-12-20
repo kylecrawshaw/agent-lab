@@ -1,0 +1,12 @@
+{
+  "name": "agent-lab (no-cluster contributions)",
+  // Enough for `make test`: Go, kubectl (for `kubectl kustomize`), shellcheck,
+  // jq and make. It does not run the lab: minikube needs a Docker daemon and
+  // the resources listed in the README.
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/go:1": { "version": "1.27" },
+    "ghcr.io/devcontainers/features/kubectl-helm-minikube:1": { "helm": "none", "minikube": "none" }
+  },
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends make shellcheck jq"
+}

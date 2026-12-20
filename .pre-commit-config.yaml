@@ -1,0 +1,31 @@
+# Optional. Install with `pre-commit install`; CI is the source of truth.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+        args: [--allow-multiple-documents]
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: check-added-large-files
+  - repo: local
+    hooks:
+      - id: gofmt
+        name: gofmt
+        entry: bash -c 'test -z "$(gofmt -l "$@")"' --
+        language: system
+        types: [go]
+      - id: shellcheck
+        name: shellcheck
+        entry: shellcheck -x -P hack
+        language: system
+        files: ^hack/.*\.sh$
+      - id: skills-check
+        name: skills digest is current
+        entry: make skills-check
+        language: system
+        files: ^(skills/|agents/skills-library/)
+        pass_filenames: false

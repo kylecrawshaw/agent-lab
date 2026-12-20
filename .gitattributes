@@ -1,0 +1,12 @@
+* text=auto
+
+*.go    text eol=lf
+*.sh    text eol=lf
+*.yaml  text eol=lf
+*.yml   text eol=lf
+*.md    text eol=lf
+Makefile text eol=lf
+
+# The skills image digest is computed from these files' bytes, so a CRLF
+# checkout would change it. Keep them LF everywhere.
+skills/** text eol=lf
