@@ -1,0 +1,23 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{.Title}} · Acme Agents</title>
+<style>
+  body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; background: #f6f7f9; color: #1d1f23; }
+  main { max-width: 32rem; margin: 12vh auto; padding: 2rem; background: #fff; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  h1 { font-size: 1.35rem; margin: 0 0 .75rem; }
+  p { margin: .5rem 0; }
+  .muted { color: #5b616b; font-size: .9rem; }
+  code { background: #f0f1f3; padding: .1rem .3rem; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+{{template "body" .}}
+</main>
+</body>
+</html>
+{{end}}

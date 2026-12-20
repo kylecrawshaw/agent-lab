@@ -22,6 +22,8 @@
 #   slack-bot    Slack -> agents over Socket Mode, when its tokens are in .env
 #   keycloak / keycloak-seed   per-person identity: Keycloak with alice and
 #                bob, when LAB_IDENTITY is set in .env (docs/identity.md)
+#   access-broker   sign-in pages and the token API the Slack bot calls
+#                (platform/access-broker), with LAB_IDENTITY
 #   flaky-api    a crash-looping demo workload (start it by hand)
 #   try-*        buttons that send a prompt, a webhook or an alert
 
@@ -309,6 +311,30 @@ if IDENTITY:
         cmd='hack/keycloak.sh',
         deps=['hack/keycloak.sh', 'platform/keycloak/realm.json', '.env'],
         resource_deps=['keycloak'],
+        labels=['identity'],
+    )
+
+    # The access broker: Slack sign-in pages (people open them on
+    # localhost:8093) and the token API the bot calls. Built like trigger-bridge.
+    custom_build(
+        'access-broker',
+        'docker build -t $EXPECTED_REF platform/access-broker && minikube -p %s image load $EXPECTED_REF' % PROFILE,
+        deps=[
+            'platform/access-broker/cmd', 'platform/access-broker/internal',
+            'platform/access-broker/go.mod', 'platform/access-broker/go.sum', 'platform/access-broker/Dockerfile',
+        ],
+        disable_push=True,
+        skips_local_docker=True,  # see company-kb above
+    )
+    broker_yaml = identity_ports(kustomize('platform/access-broker/deploy'))
+    k8s_yaml(broker_yaml)
+    k8s_resource(
+        'access-broker',
+        objects=objects_of(broker_yaml, skip_kinds=('Deployment', 'Service')),
+        port_forwards=['%s:8080' % BROKER_PORT],
+        # keycloak-seed writes the broker's OIDC_CLIENT_SECRET.
+        resource_deps=['keycloak-seed'],
+        links=[link('http://localhost:%s/healthz' % BROKER_PORT, 'access-broker (sign-in pages)')],
         labels=['identity'],
     )
 else:

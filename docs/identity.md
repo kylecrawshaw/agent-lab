@@ -65,8 +65,11 @@ holds no users and no secrets:
   `agents-audience` adds `kagent`, `company-kb` and `access-broker` to every
   access token's `aud`, and `company-kb` and `access-broker` to the ID token's,
   which oauth2-proxy forwards for a kagent UI login (a realm made before this
-  change needs a [Reset](#reset) to get it). `basic`, `profile` and `email` are defined in the file
-  too, because a realm file that lists client scopes replaces Keycloak's
+  change needs a [Reset](#reset) to get it). Because ID tokens name
+  `access-broker` too, the broker takes a token as an access token only if
+  it also says `"typ": "Bearer"` and its `azp` is an allowed client
+  (`ACCESS_BROKER_ALLOWED_AZP`, comma separated, default `slack-bot`).
+  `basic`, `profile` and `email` are defined in the file too, because a realm file that lists client scopes replaces Keycloak's
   built-in ones.
 - **Groups.** `people-ops`, `finance`.
 - **Lifetimes.** Access tokens 15 minutes; sessions, and so refresh tokens,

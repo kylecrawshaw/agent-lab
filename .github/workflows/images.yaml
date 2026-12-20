@@ -16,6 +16,7 @@ on:
       - "company/mcp-kb/**"
       - "company/mcp-studio/**"
       - "triggers/bridge/**"
+      - "platform/access-broker/**"
       - ".github/workflows/images.yaml"
 
 permissions:
@@ -43,6 +44,9 @@ jobs:
           # One image, two binaries: trigger-bridge (default) and slack-bot.
           - image: trigger-bridge
             context: triggers/bridge
+          # Sign-in pages and token API for per-person identity (LAB_IDENTITY).
+          - image: access-broker
+            context: platform/access-broker
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

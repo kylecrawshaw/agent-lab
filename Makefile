@@ -118,6 +118,7 @@ test: ## Go tests, shellcheck, the skills digest check, and kustomize renders (w
 	kubectl kustomize company >/dev/null
 	kubectl kustomize platform/observability >/dev/null
 	kubectl kustomize platform/keycloak >/dev/null
+	kubectl kustomize platform/access-broker/deploy >/dev/null
 	kubectl kustomize agents/company >/dev/null
 	for c in agents/connectors/*/; do kubectl kustomize "$$c" >/dev/null || exit 1; done
 	@echo ok

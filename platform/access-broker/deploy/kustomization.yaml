@@ -1,0 +1,7 @@
+# `kubectl apply -k platform/access-broker/deploy` works without Tilt too,
+# given an image named access-broker (Tilt builds and substitutes it) and the
+# access-broker Secret that hack/secrets.sh and hack/keycloak.sh create.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - access-broker.yaml

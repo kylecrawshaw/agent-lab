@@ -1,0 +1,6 @@
+{{define "body"}}
+<h1>{{.Heading}}</h1>
+<p>{{.Message}}</p>
+{{if .Expected}}<p>This link is for <code>{{.Expected}}</code>. Sign in with that account, or sign out of the other one first.</p>{{end}}
+<p class="muted">Go back to Slack and send your message again to get a new link.</p>
+{{end}}

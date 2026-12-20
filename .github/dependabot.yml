@@ -16,6 +16,9 @@ updates:
   - package-ecosystem: gomod
     directory: /tools/skillpack
     schedule: {interval: weekly}
+  - package-ecosystem: gomod
+    directory: /platform/access-broker
+    schedule: {interval: weekly}
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly}
@@ -23,7 +26,7 @@ updates:
     groups:
       codeql-action:
         patterns: ["github/codeql-action*"]
-  # Docker base images in the three Dockerfiles. Dependabot only reads
+  # Docker base images in the four Dockerfiles. Dependabot only reads
   # Dockerfiles, not the image: fields in Kubernetes manifests.
   - package-ecosystem: docker
     directory: /triggers/bridge
@@ -33,4 +36,7 @@ updates:
     schedule: {interval: weekly}
   - package-ecosystem: docker
     directory: /company/mcp-studio
+    schedule: {interval: weekly}
+  - package-ecosystem: docker
+    directory: /platform/access-broker
     schedule: {interval: weekly}
