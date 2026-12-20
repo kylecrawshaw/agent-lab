@@ -99,6 +99,14 @@ To run every example agent on OpenRouter, set `MODEL_PROVIDER=OpenRouter` in
 provider, so `hack/kagent-install.sh` installs with the OpenAI provider and
 points `default-model-config` at `https://openrouter.ai/api/v1`, with the key
 in the `kagent-openrouter` Secret. No `OPENAI_API_KEY` is needed.
+It uses Chat Completions, kagent's default format, since kagent's docs say
+native tool use isn't supported yet on the Responses API.
+
+The concierge and the four handbook agents (People Ops, Finance, IT,
+Marketing) run on `anthropic/claude-haiku-5.5` through OpenRouter whatever
+the default provider is; see
+[`agents/company/model-haiku.yaml`](agents/company/model-haiku.yaml). The
+connector, engineering and brand agents use `default-model-config`.
 
 To use it next to another default provider instead, apply
 [`agents/models/openrouter.yaml`](agents/models/openrouter.yaml) and set a

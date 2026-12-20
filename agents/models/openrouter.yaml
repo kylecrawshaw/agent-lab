@@ -10,6 +10,9 @@
 #   kubectl apply -n kagent -f agents/models/openrouter.yaml
 #
 # Check the key and a slug without the cluster: make openrouter
+#
+# It uses Chat Completions, kagent's default format: kagent's docs say native
+# tool use isn't supported yet on the Responses API.
 apiVersion: api.kagent.dev/v1alpha3
 kind: ModelConfig
 metadata:
@@ -22,5 +25,3 @@ spec:
   apiKeySecretKey: OPENROUTER_API_KEY
   openAI:
     baseUrl: https://openrouter.ai/api/v1
-    # The API the OpenRouter quickstart documents (POST /responses).
-    apiFormat: responses

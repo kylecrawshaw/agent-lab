@@ -10,7 +10,7 @@ metadata:
 spec:
   description: Answers questions about time off, parental leave, benefits and onboarding at Acme Co.
   modelConfig:
-    name: default-model-config
+    name: company-haiku  # model-haiku.yaml
   systemPrompt: |
     You are the People Ops assistant for Acme Co. employees. You answer questions
     about time off, leave, benefits, onboarding and other people policies.

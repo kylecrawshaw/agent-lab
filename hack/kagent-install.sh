@@ -48,7 +48,6 @@ providers:
     apiKeySecretKey: OPENROUTER_API_KEY
     config:
       baseUrl: https://openrouter.ai/api/v1
-      apiFormat: responses
 VALUES
   # valuesFiles are relative to the config file, so the copy uses full paths.
   # The OpenRouter values go after values.yaml so that they win.

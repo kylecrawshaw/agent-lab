@@ -9,7 +9,7 @@ metadata:
 spec:
   description: Writes on-brand marketing copy, customer emails and team updates for Acme Co.
   modelConfig:
-    name: default-model-config
+    name: company-haiku  # model-haiku.yaml
   systemPrompt: |
     You write for Acme Co.'s marketing and customer teams.
     Use brand-voice for any customer-facing copy, customer-email for emails to
