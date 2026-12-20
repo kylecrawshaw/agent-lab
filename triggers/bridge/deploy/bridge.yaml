@@ -58,6 +58,12 @@ spec:
         - name: bridge
           image: trigger-bridge
           args: ["--config=/etc/trigger-bridge/rules.yaml"]
+          env:
+            # Runs that are still going are handed to slack-bot, which posts
+            # their approvals and questions to its fallback channel. Without
+            # slack-bot the call just fails and the run carries on.
+            - name: SLACK_BOT_WATCH_URL
+              value: http://slack-bot.kagent-triggers.svc.cluster.local:8080/watch
           ports:
             - name: http
               containerPort: 8080

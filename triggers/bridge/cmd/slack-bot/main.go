@@ -14,9 +14,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -146,6 +149,49 @@ func (s slackAPI) DeleteMessage(ctx context.Context, channel, ts string) error {
 	return err
 }
 
+func (s slackAPI) PostTurn(ctx context.Context, channel, text string, turn slackbot.Turn) (string, error) {
+	_, ts, err := s.api.PostMessageContext(ctx, channel, slack.MsgOptionText(text, false),
+		slack.MsgOptionMetadata(slack.SlackMetadata{EventType: slackbot.TurnEventType, EventPayload: map[string]any{
+			"agent": turn.Agent, "context_id": turn.ContextID,
+		}}))
+	return ts, err
+}
+
+func (s slackAPI) UploadFile(ctx context.Context, channel, threadTS, name string, data []byte) error {
+	_, err := s.api.UploadFileContext(ctx, slack.UploadFileParameters{
+		Reader: bytes.NewReader(data), FileSize: len(data), Filename: name, Title: name,
+		Channel: channel, ThreadTimestamp: threadTS,
+	})
+	return err
+}
+
+// Download reads a file shared in Slack with the bot token, refusing one
+// larger than limit.
+func (s slackAPI) Download(ctx context.Context, url string, limit int) ([]byte, error) {
+	if !strings.HasPrefix(url, "https://files.slack.com/") {
+		return nil, fmt.Errorf("not a Slack file URL")
+	}
+	var buf limitedBuffer
+	buf.limit = limit
+	if err := s.api.GetFileContext(ctx, url, &buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// limitedBuffer fails a write past its limit.
+type limitedBuffer struct {
+	bytes.Buffer
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > b.limit {
+		return 0, fmt.Errorf("file is over %d bytes", b.limit)
+	}
+	return b.Buffer.Write(p)
+}
+
 func (s slackAPI) GroupMembers(ctx context.Context, group string) ([]string, error) {
 	return s.api.GetUserGroupMembersContext(ctx, group)
 }
@@ -254,6 +300,13 @@ func main() {
 			defer cancel()
 			return c.Cancel(ctx, namespace, agent, taskID)
 		},
+		Follow: func(ctx context.Context, userID, namespace, agent, taskID string) (*a2a.Result, error) {
+			c := *client
+			c.UserID = userID
+			ctx, cancel := context.WithTimeout(ctx, 24*time.Hour)
+			defer cancel()
+			return c.Follow(ctx, namespace, agent, taskID)
+		},
 		Task: func(ctx context.Context, userID, namespace, agent, taskID string) (*a2a.Result, error) {
 			c := *client
 			c.UserID = userID
@@ -277,6 +330,9 @@ func main() {
 	go func() {
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+		// The trigger bridge hands over runs it started, so their approvals
+		// and questions reach Slack (see PresentUnowned).
+		mux.HandleFunc("POST /watch", watchHandler(h, strings.TrimSpace(os.Getenv("SLACK_BOT_WATCH_TOKEN"))))
 		srv := &http.Server{Addr: *health, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("health server", "error", err)
@@ -296,10 +352,25 @@ func main() {
 					_ = sm.Ack(*evt.Request)
 				}
 				if cb, ok := evt.Data.(slack.InteractionCallback); ok {
+					if pick, ok := toPick(cb); ok {
+						go h.StartWith(ctx, pick.channel, pick.user, pick.agent)
+						continue
+					}
 					if a, ok := toAction(cb); ok {
 						go h.HandleAction(ctx, a)
 					}
 				}
+			case socketmode.EventTypeSlashCommand:
+				cmd, ok := evt.Data.(slack.SlashCommand)
+				if evt.Request == nil {
+					continue
+				}
+				if !ok || cmd.Command != "/agents" {
+					_ = sm.Ack(*evt.Request)
+					continue
+				}
+				// The reply is an ephemeral menu, sent as the ack.
+				_ = sm.Ack(*evt.Request, map[string]any{"response_type": "ephemeral", "blocks": h.AgentMenu()})
 			case socketmode.EventTypeEventsAPI:
 				// Ack first: Slack retries anything not acknowledged within 3 seconds.
 				if evt.Request != nil {
@@ -323,6 +394,50 @@ func main() {
 	if err := sm.RunContext(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("socket mode", "error", err)
 		os.Exit(1)
+	}
+}
+
+type pick struct{ channel, user, agent string }
+
+// toPick reads a choice from the /agents menu.
+func toPick(cb slack.InteractionCallback) (pick, bool) {
+	if cb.Type != slack.InteractionTypeBlockActions {
+		return pick{}, false
+	}
+	for _, a := range cb.ActionCallback.BlockActions {
+		if a.ActionID != slackbot.ActionPickAgent || a.SelectedOption.Value == "" {
+			continue
+		}
+		channel := cb.Channel.ID
+		if channel == "" {
+			channel = cb.Container.ChannelID
+		}
+		return pick{channel: channel, user: cb.User.ID, agent: a.SelectedOption.Value}, channel != ""
+	}
+	return pick{}, false
+}
+
+// watchHandler accepts {"agent": "namespace/name", "taskId": "..."} from the
+// trigger bridge. With a token set, the caller must send it as a bearer token.
+func watchHandler(h *slackbot.Handler, token string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if token != "" && r.Header.Get("Authorization") != "Bearer "+token {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		var req struct {
+			Agent  string `json:"agent"`
+			TaskID string `json:"taskId"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if err := h.WatchUnowned(r.Context(), req.Agent, req.TaskID); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
 	}
 }
 
@@ -377,14 +492,19 @@ func toInbound(data any, botUserID string) (slackbot.Inbound, bool) {
 			return slackbot.Inbound{}, false
 		}
 		return slackbot.Inbound{Channel: ev.Channel, User: ev.User, Text: ev.Text, TS: ev.TimeStamp,
-			ThreadTS: ev.ThreadTimeStamp, Mention: true}, true
+			ThreadTS: ev.ThreadTimeStamp, Mention: true, Files: inFiles(ev.Files)}, true
 	case *slackevents.MessageEvent:
-		// Skip edits, deletes, joins and anything a bot (including this one) posted.
-		if ev.BotID != "" || ev.SubType != "" || ev.User == "" || ev.User == botUserID {
+		// Skip edits, deletes, joins and anything a bot (including this one)
+		// posted. A message with files has the file_share subtype.
+		if ev.BotID != "" || (ev.SubType != "" && ev.SubType != "file_share") || ev.User == "" || ev.User == botUserID {
 			return slackbot.Inbound{}, false
 		}
-		return slackbot.Inbound{Channel: ev.Channel, ChannelType: ev.ChannelType, User: ev.User, Text: ev.Text,
-			TS: ev.TimeStamp, ThreadTS: ev.ThreadTimeStamp}, true
+		in := slackbot.Inbound{Channel: ev.Channel, ChannelType: ev.ChannelType, User: ev.User, Text: ev.Text,
+			TS: ev.TimeStamp, ThreadTS: ev.ThreadTimeStamp}
+		if ev.Message != nil {
+			in.Files = inFiles(ev.Message.Files)
+		}
+		return in, true
 	}
 	return slackbot.Inbound{}, false
 }
@@ -393,6 +513,17 @@ func toInbound(data any, botUserID string) (slackbot.Inbound, bool) {
 // radio button picked before Submit, say) need nothing.
 var buttons = map[string]bool{slackbot.ActionApprove: true, slackbot.ActionReject: true, slackbot.ActionAnswer: true,
 	slackbot.ActionStop: true, slackbot.ActionRetry: true, slackbot.ActionDecideEach: true, slackbot.ActionShowArgs: true}
+
+func inFiles(files []slack.File) []slackbot.InFile {
+	var out []slackbot.InFile
+	for _, f := range files {
+		if f.URLPrivateDownload == "" {
+			continue
+		}
+		out = append(out, slackbot.InFile{Name: f.Name, MediaType: f.Mimetype, URL: f.URLPrivateDownload, Size: f.Size})
+	}
+	return out
+}
 
 // toAction picks a known button out of a block_actions payload.
 func toAction(cb slack.InteractionCallback) (slackbot.Action, bool) {

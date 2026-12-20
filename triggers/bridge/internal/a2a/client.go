@@ -150,10 +150,28 @@ type Result struct {
 	// Question is set when the task paused on ask_user and the request could
 	// be read. Approval and Question are never both set.
 	Question *Question `json:"question,omitempty"`
+	// Files are the file parts of the run's artifacts: bytes to upload, or a
+	// link to pass on.
+	Files []File `json:"files,omitempty"`
 	// Paused lists the Sessions this run started on other Agents (with the
 	// kagent API's invoke_agent tool) that came back waiting for input. The
 	// run itself usually completes, so its state does not show them.
 	Paused []Handoff `json:"paused,omitempty"`
+}
+
+// File is one file an agent returned.
+type File struct {
+	Name      string `json:"name,omitempty"`
+	MediaType string `json:"mediaType,omitempty"`
+	Bytes     []byte `json:"-"`
+	URL       string `json:"url,omitempty"`
+}
+
+// FilePart builds an A2A part for a file sent to an agent.
+func FilePart(name, mediaType string, data []byte) *a2a.Part {
+	p := a2a.NewRawPart(data)
+	p.Filename, p.MediaType = name, mediaType
+	return p
 }
 
 // Handoff is a Session on another Agent, started by an invoke_agent tool call.
@@ -402,12 +420,29 @@ func summarise(ev a2a.Event) *Result {
 			}
 		}
 		res.Paused = pausedHandoffs(v.Artifacts)
+		res.Files = files(v.Artifacts)
 		return res
 	case *a2a.Message:
 		return &Result{ContextID: v.ContextID, TaskID: string(v.TaskID), Text: text(v.Parts)}
 	default:
 		return &Result{}
 	}
+}
+
+// files collects the file parts of a run's artifacts.
+func files(arts []*a2a.Artifact) []File {
+	var out []File
+	for _, art := range arts {
+		for _, p := range art.Parts {
+			switch c := p.Content.(type) {
+			case a2a.Raw:
+				out = append(out, File{Name: p.Filename, MediaType: p.MediaType, Bytes: []byte(c)})
+			case a2a.URL:
+				out = append(out, File{Name: p.Filename, MediaType: p.MediaType, URL: string(c)})
+			}
+		}
+	}
+	return out
 }
 
 // text joins the text parts of one artifact or message as they are. The

@@ -204,15 +204,11 @@ func (h *Handler) present(ctx context.Context, channel, thread, agent, requester
 // replyTurn posts an agent's answer, tagged with its Session unless the run
 // was handed off (the thread stays with its own agent then).
 func (h *Handler) replyTurn(ctx context.Context, channel, thread, agent string, res *a2a.Result, handoff bool) {
-	_, name, _ := splitRef(agent)
-	text := h.format(agent, res)
-	if handoff || res.ContextID == "" || thread == "" {
-		h.reply(ctx, channel, thread, text, name)
-		return
+	var turn *Turn
+	if !handoff && res.ContextID != "" && thread != "" {
+		turn = &Turn{Agent: agent, ContextID: res.ContextID}
 	}
-	if err := h.Slack.ReplyTurn(ctx, channel, thread, text, name, Turn{Agent: agent, ContextID: res.ContextID}); err != nil {
-		h.Log.Error("post reply", "channel", channel, "error", err)
-	}
+	h.postAnswer(ctx, channel, thread, agent, res, turn)
 }
 
 // presentHandoffs posts approval buttons for Sessions on other Agents that

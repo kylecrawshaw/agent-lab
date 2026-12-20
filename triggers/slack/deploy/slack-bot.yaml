@@ -77,6 +77,22 @@ spec:
           persistentVolumeClaim:
             claimName: slack-bot-state
 ---
+# The trigger bridge hands runs to slack-bot here (POST /watch).
+apiVersion: v1
+kind: Service
+metadata:
+  name: slack-bot
+  namespace: kagent-triggers
+  labels:
+    app.kubernetes.io/name: slack-bot
+spec:
+  selector:
+    app.kubernetes.io/name: slack-bot
+  ports:
+    - name: http
+      port: 8080
+      targetPort: health
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

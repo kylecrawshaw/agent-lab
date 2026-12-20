@@ -27,6 +27,8 @@ type Inbound struct {
 	ThreadTS    string
 	// Mention is true for app_mention events.
 	Mention bool
+	// Files are the files shared with the message.
+	Files []InFile
 }
 
 // Slack is the part of the Slack Web API the handler uses.
@@ -65,6 +67,12 @@ type Slack interface {
 	StopStream(ctx context.Context, channel, ts string, chunks []slack.StreamChunk) error
 	// DeleteMessage removes a message the bot posted.
 	DeleteMessage(ctx context.Context, channel, ts string) error
+	// PostTurn posts a top-level message tagged with turn and returns its ts.
+	PostTurn(ctx context.Context, channel, text string, turn Turn) (string, error)
+	// UploadFile attaches a file in a thread.
+	UploadFile(ctx context.Context, channel, threadTS, name string, data []byte) error
+	// Download reads a file shared in Slack, up to limit bytes.
+	Download(ctx context.Context, url string, limit int) ([]byte, error)
 	// GroupMembers lists the user IDs in a Slack user group.
 	GroupMembers(ctx context.Context, group string) ([]string, error)
 	// OpenView opens a modal for the click that carried triggerID.
@@ -111,6 +119,9 @@ type Handler struct {
 	AnswerStream  AnswerStreamer
 	// Cancel stops a run. Nil turns the Stop controls off.
 	Cancel Canceler
+	// Follow watches runs that webhooks and Events start. Nil turns
+	// WatchUnowned off.
+	Follow Follower
 	// Waits keeps pending approvals on disk so their reminders and timeouts
 	// survive a restart. Nil keeps them in memory only.
 	Waits *WaitStore
@@ -185,6 +196,10 @@ func (h *Handler) Handle(ctx context.Context, in Inbound) {
 		h.Stop(ctx, in.Channel, root, in.User)
 		return
 	}
+	if isReset(text) && len(in.Files) == 0 {
+		h.reset(ctx, in.Channel, root, known)
+		return
+	}
 	h.process(ctx, in, text, known)
 }
 
@@ -205,6 +220,9 @@ func (h *Handler) process(ctx context.Context, in Inbound, raw string, known *th
 	}
 	key := in.Channel + "/" + root
 	agent, text := h.route(in.Channel, raw, known)
+	if text == "" && len(in.Files) > 0 {
+		text = "(See the attached files.)"
+	}
 	if text == "" || strings.EqualFold(text, "help") {
 		h.reply(ctx, in.Channel, root, h.help(), "")
 		return
@@ -234,6 +252,15 @@ func (h *Handler) turn(ctx context.Context, in Inbound, root, agent, text string
 	req.Namespace, req.Agent, _ = splitRef(agent)
 	if known != nil && known.agent == agent {
 		req.ContextID = known.contextID
+	}
+	if len(in.Files) > 0 {
+		parts, note := h.fileParts(ctx, in.Files)
+		req.Parts = parts
+		if note != "" {
+			if err := h.Slack.Ephemeral(ctx, in.Channel, in.User, root, note); err != nil {
+				h.Log.Debug("post ephemeral", "error", err)
+			}
+		}
 	}
 	// Name the thread after the agent when it starts and when an alias hands
 	// it to another agent. Only assistant-pane threads, which are DMs, have a title.
@@ -322,7 +349,8 @@ func (h *Handler) format(agent string, res *a2a.Result) string {
 
 func (h *Handler) help() string {
 	var b strings.Builder
-	b.WriteString("Ask me anything and I'll pass it to the right agent. Start with a name to pick one, like `finance: what's the hotel limit in NYC?`\n")
+	b.WriteString("Ask me anything and I'll pass it to the right agent. Type `new` in a thread to start over, `stop` to stop a run, or use `/agents` to pick one.\n")
+	b.WriteString("Start with a name to pick one, like `finance: what's the hotel limit in NYC?`\n")
 	for _, a := range h.Config.aliasNames() {
 		fmt.Fprintf(&b, "• `%s:` → %s\n", a, h.Config.Aliases[a])
 	}
@@ -434,7 +462,7 @@ func (h *Handler) recover(ctx context.Context, channel, threadTS, key string) *t
 	if err != nil {
 		h.slackWarn("thread history", channel, err)
 	}
-	if err != nil || !ok || turn.ContextID == "" {
+	if err != nil || !ok || turn.Agent == "" {
 		h.mu.Lock()
 		if len(h.noTurn) > 5000 {
 			h.noTurn = map[string]time.Time{}
