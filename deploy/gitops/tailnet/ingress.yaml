@@ -2,10 +2,13 @@
 # https://<host>.<your tailnet>.ts.net, with a certificate from Tailscale
 # (MagicDNS and HTTPS must be on in the tailnet). The tag on each proxy decides
 # who can reach it; tailscale/policy.hujson grants:
-#   tag:agent-lab-apps   admins and teammates
-#   tag:agent-lab-admin  admins only
+#   tag:agent-lab-apps   admins and teammates: Grafana, design-studio
+#   tag:agent-lab-admin  admins only: kagent UI, Argo CD, A2A API, webhooks
 ---
-# kagent UI: agents, Sessions and tool approvals. It has no login of its own, so everyone who reaches it acts as admin@kagent.dev.
+# kagent UI: agents, Sessions and tool approvals. It has no login of its own:
+# everyone who reaches it acts as admin@kagent.dev and can approve tool calls
+# that run with your Stripe and GitHub keys, so it is admin-only. Teammates
+# use the agents from Slack, where approvals go to named approvers.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -14,7 +17,7 @@ metadata:
   labels:
     agent-lab.dev/tailnet: "true"
   annotations:
-    tailscale.com/tags: tag:agent-lab-apps
+    tailscale.com/tags: tag:agent-lab-admin
 spec:
   ingressClassName: tailscale
   defaultBackend:
@@ -25,7 +28,9 @@ spec:
   tls:
     - hosts: [agent-lab-kagent]
 ---
-# Grafana: logs, metrics and traces. otel-lgtm opens it without a login.
+# Grafana: logs, metrics and traces. Everyone signs in anonymously as Editor
+# (overlays/observability): Explore and dashboards, but no data sources, which
+# could otherwise reach the admin-only services from inside the cluster.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

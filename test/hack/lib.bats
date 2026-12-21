@@ -59,3 +59,9 @@ teardown() {
   [ "$status" -eq 0 ]
   [ "$output" = "agent-lab agent-lab" ]
 }
+
+@test "the GitOps cluster gets its own registry port" {
+  run bash -c 'export LAB_TARGET=gitops; unset REGISTRY_PORT; source "$1/hack/lib.sh"; echo "${REGISTRY_PORT}"' _ "${TMP}"
+  [ "$status" -eq 0 ]
+  [ "$output" = "5002" ]
+}

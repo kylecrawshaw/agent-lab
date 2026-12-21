@@ -11,7 +11,9 @@ metadata:
   name: tailscale-operator
   namespace: argocd
   annotations:
-    argocd.argoproj.io/sync-wave: "-1"
+    # Wave 1, not first: a bad OAuth client then stalls only the tailnet
+    # access, and the agents still deploy.
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   project: default
   source:
@@ -42,6 +44,14 @@ spec:
     automated:
       prune: true
       selfHeal: true
+    # Ride out first-boot ordering (an image still pulling, a CRD not served
+    # yet) instead of stopping at the first failed sync.
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true

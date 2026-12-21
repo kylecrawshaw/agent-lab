@@ -16,5 +16,7 @@ if [[ "${1:-}" == "--delete" ]] && kc get --raw /readyz >/dev/null 2>&1; then
   kc -n argocd scale statefulset argocd-application-controller --replicas=0 >/dev/null 2>&1 || true
   kc delete ingress -A -l agent-lab.dev/tailnet=true --ignore-not-found --wait=true --timeout=90s >/dev/null || true
   sleep 10
+elif [[ "${1:-}" == "--delete" ]]; then
+  warn "${MINIKUBE_PROFILE} isn't running, so its tailnet devices stay. Remove the agent-lab-* machines in the admin console, or the next gitops-up stops and asks you to."
 fi
 exec "$(dirname "$0")/cluster-down.sh" "$@"

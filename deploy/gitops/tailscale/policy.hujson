@@ -3,13 +3,19 @@
 // never applies it. Replace the example logins with real ones.
 //
 // Who gets what:
-//   group:agent-lab-admins     every app, Argo CD, the A2A API, webhooks, and
-//                              kubectl as cluster-admin
-//   group:agent-lab-teammates  kagent UI, Grafana and design-studio images,
-//                              and read-only kubectl
+//   group:agent-lab-admins     every app (kagent UI, Argo CD, A2A API,
+//                              webhooks, Grafana, design-studio) and kubectl
+//                              as cluster-admin
+//   group:agent-lab-teammates  Grafana (as Editor) and design-studio images,
+//                              read-only kubectl in the lab's namespaces, and
+//                              the agents themselves through Slack
 //
 // If your policy still has the default allow-all rule ("src": ["*"],
-// "dst": ["*"]), these grants change nothing until you remove it.
+// "dst": ["*"]), these grants change nothing until you remove it; the tests
+// at the end fail on save until you do.
+//
+// Never add a "funnel" nodeAttr for tag:k8s, tag:k8s-operator or any
+// tag:agent-lab-* tag: Funnel would put that app on the public internet.
 {
   "groups": {
     "group:agent-lab-admins":    ["kyle@example.com"],
@@ -17,8 +23,10 @@
   },
 
   "tagOwners": {
-    // The operator's OAuth client carries tag:k8s-operator.
-    "tag:k8s-operator":    ["group:agent-lab-admins"],
+    // The operator's OAuth client carries tag:k8s-operator. Empty means only
+    // tailnet Owners and Admins can assign it, so nobody can tag their own
+    // laptop as the operator.
+    "tag:k8s-operator":    [],
     // The operator creates one proxy device per Ingress with these tags.
     "tag:k8s":             ["tag:k8s-operator"],
     "tag:agent-lab-apps":  ["tag:k8s-operator"],
@@ -26,13 +34,14 @@
   },
 
   "grants": [
-    // Apps for everyone on the team (deploy/gitops/tailnet/ingress.yaml).
+    // Grafana and design-studio, for everyone on the team
+    // (deploy/gitops/tailnet/ingress.yaml).
     {
       "src": ["group:agent-lab-admins", "group:agent-lab-teammates"],
       "dst": ["tag:agent-lab-apps"],
       "ip":  ["tcp:443"],
     },
-    // Argo CD, the A2A API and the webhooks: admins only.
+    // kagent UI, Argo CD, the A2A API and the webhooks: admins only.
     {
       "src": ["group:agent-lab-admins"],
       "dst": ["tag:agent-lab-admin"],
@@ -56,6 +65,20 @@
       "app": {
         "tailscale.com/cap/kubernetes": [{"impersonate": {"groups": ["agent-lab:teammates"]}}],
       },
+    },
+  ],
+
+  // Checked by the admin console every time the policy is saved; a failing
+  // test stops the save. Use real logins from the two groups above.
+  "tests": [
+    {
+      "src":    "teammate@example.com",
+      "accept": ["tag:agent-lab-apps:443", "tag:k8s-operator:443"],
+      "deny":   ["tag:agent-lab-admin:443", "tag:k8s:443"],
+    },
+    {
+      "src":    "kyle@example.com",
+      "accept": ["tag:agent-lab-apps:443", "tag:agent-lab-admin:443", "tag:k8s-operator:443"],
     },
   ],
 }

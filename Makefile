@@ -59,9 +59,12 @@ gitops-status: ## Argo CD apps and tailnet ingresses on the GitOps cluster
 	  kubectl --context "$$GITOPS_PROFILE" get ingress -A -l agent-lab.dev/tailnet=true
 
 .PHONY: gitops-password
-gitops-password: ## Print Argo CD's initial admin password (user admin)
-	@source hack/lib.sh && kubectl --context "$$GITOPS_PROFILE" -n argocd get secret argocd-initial-admin-secret \
-	  -o jsonpath='{.data.password}' | base64 -d && echo
+gitops-password: ## Print the admin passwords for Argo CD and Grafana (user admin for both)
+	@source hack/lib.sh && \
+	  printf 'Argo CD: ' && { kubectl --context "$$GITOPS_PROFILE" -n argocd get secret argocd-initial-admin-secret \
+	    -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || printf '(initial secret deleted; use the password you set)'; } && echo && \
+	  printf 'Grafana: ' && kubectl --context "$$GITOPS_PROFILE" -n observability get secret grafana-admin \
+	    -o jsonpath='{.data.password}' | base64 -d && echo
 
 .PHONY: gitops-stop
 gitops-stop: ## Stop the GitOps cluster and keep its state

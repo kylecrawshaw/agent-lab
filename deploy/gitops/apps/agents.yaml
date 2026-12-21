@@ -23,6 +23,14 @@ spec:
     automated:
       prune: true
       selfHeal: true
+    # Ride out first-boot ordering (an image still pulling, a CRD not served
+    # yet) instead of stopping at the first failed sync.
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true

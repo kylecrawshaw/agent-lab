@@ -67,6 +67,23 @@ VALUES
   fi
 fi
 
+# The shared GitOps cluster (deploy/gitops) layers platform/kagent/
+# gitops-values.yaml last: no prompts on traces and no built-in k8s-agent,
+# since teammates can read Grafana. The dev cluster is unchanged.
+if [[ "${LAB_TARGET:-dev}" == "gitops" ]]; then
+  if [[ -z "${gen:-}" ]]; then
+    gen="$(mktemp -d)"
+    trap 'rm -rf "${gen}"' EXIT
+    sed -e "s|valuesFiles: \[values.yaml\]|valuesFiles: ['${ROOT}/platform/kagent/values.yaml']|" \
+      -e "s|valuesFiles: \[atelet-values.yaml\]|valuesFiles: ['${ROOT}/platform/kagent/atelet-values.yaml']|" \
+      "${config}" >"${gen}/kagent-config.gitops.yaml"
+    config="${gen}/kagent-config.gitops.yaml"
+  fi
+  sed -i.bak -e "/platform\/kagent\/values.yaml'/ s|\]\$|, '${ROOT}/platform/kagent/gitops-values.yaml']|" "${config}"
+  grep -q gitops-values.yaml "${config}" ||
+    die "could not add platform/kagent/gitops-values.yaml to the kagent config; has its valuesFiles line changed?"
+fi
+
 log "installing kagent ${KAGENT_VERSION} + Agent Substrate (provider ${MODEL_PROVIDER}) into context ${KUBE_CONTEXT}"
 # KAGENT_INSTALL_ARGS: extra flags for `kagent install`, such as --dry-run.
 # shellcheck disable=SC2086

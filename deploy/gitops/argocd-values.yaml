@@ -12,6 +12,12 @@ configs:
     # so argocd-server serves plain HTTP inside the cluster.
     server.insecure: true
   cm:
+    # Already the chart's defaults; set here so a chart upgrade can't turn
+    # them on. Nobody gets a shell in pods from the UI, there is no anonymous
+    # access, and only the admin account exists.
+    exec.enabled: false
+    users.anonymous.enabled: false
+    statusbadge.enabled: false
     # Report a child Application's health to the root app, so sync waves in
     # apps/ wait for the Tailscale operator before the ingresses.
     resource.customizations.health.argoproj.io_Application: |
@@ -25,6 +31,10 @@ configs:
         end
       end
       return hs
+
+  rbac:
+    # Accounts get no rights unless a policy names them.
+    policy.default: ""
 
 # One laptop, no SSO and no notifications: keep the footprint small.
 dex:

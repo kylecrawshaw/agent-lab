@@ -32,6 +32,8 @@ if [[ "${LAB_TARGET:-dev}" == "gitops" ]]; then
   # Argo CD and the Tailscale proxies need about 2 GB more than the dev loop.
   MINIKUBE_MEMORY="${GITOPS_MEMORY:-14g}"
   MINIKUBE_CPUS="${GITOPS_CPUS:-${MINIKUBE_CPUS}}"
+  # Its own registry port, so a forward never lands on the dev cluster's.
+  REGISTRY_PORT="${GITOPS_REGISTRY_PORT:-5002}"
 fi
 
 KAGENT_VERSION="${KAGENT_VERSION:-1.0.2}"

@@ -19,22 +19,35 @@ out to Slack), so it needs no tunnel or public URL either.
 
 | App | Tailnet name | Who | What |
 |---|---|---|---|
-| kagent UI | `agent-lab-kagent` | admins, teammates | agents, Sessions, tool approvals |
-| Grafana | `agent-lab-grafana` | admins, teammates | logs, metrics, traces (platform/observability) |
+| Grafana | `agent-lab-grafana` | admins, teammates | logs, metrics, traces; visitors are Editor, `admin` for you |
 | design-studio | `agent-lab-studio` | admins, teammates | images the brand-designer agent links to |
-| Argo CD | `agent-lab-argocd` | admins | sync state; user `admin`, `make gitops-password` |
+| kagent UI | `agent-lab-kagent` | admins | agents, Sessions, tool approvals |
+| Argo CD | `agent-lab-argocd` | admins | sync state; user `admin` |
 | A2A API | `agent-lab-api` | admins | kagent's A2A gateway, for scripts |
 | webhooks | `agent-lab-webhooks` | admins | the trigger bridge's webhook rules |
-| Kubernetes API | `agent-lab-k8s` | admins (cluster-admin), teammates (read-only) | `tailscale configure kubeconfig agent-lab-k8s` |
+| Kubernetes API | `agent-lab-k8s` | admins (cluster-admin), teammates (read-only in the lab's namespaces) | `tailscale configure kubeconfig agent-lab-k8s` |
+
+Teammates use the agents themselves from Slack. `make gitops-password` prints
+the Argo CD and Grafana admin passwords.
 
 Each name is `https://<name>.<your tailnet>.ts.net`. Who reaches what is set by
 the tag on each ingress ([`tailnet/ingress.yaml`](tailnet/ingress.yaml)) and
 the grants in [`tailscale/policy.hujson`](tailscale/policy.hujson).
 
-The kagent UI and Grafana have no login of their own in this lab: anyone the
-tailnet lets in acts as `admin@kagent.dev` in kagent and as Grafana's anonymous
-user. The tailnet policy is the access control, so keep the teammates group to
-people you trust with that.
+Why the split:
+
+- **kagent UI is admin-only.** It has no login: everyone who reaches it acts as
+  `admin@kagent.dev` and can approve tool calls that run with your Stripe and
+  GitHub keys. To give a teammate the UI, move them to the admins group, or
+  change its ingress tag to `tag:agent-lab-apps`, knowing that.
+- **Grafana visitors are Editors, not Admins.** An Admin can add a data source
+  pointing at any service in the cluster, which would reach the admin-only
+  A2A API and webhooks. The built-in `admin` user gets a random password from
+  `make gitops-up` instead of Grafana's default.
+- **No prompts on traces.** `platform/kagent/gitops-values.yaml` turns off
+  `captureContent` on this cluster, so teammates in Grafana can't read
+  everyone's conversations, and drops the chart's `k8s-agent`, whose tools can
+  change the cluster. The dev cluster keeps both.
 
 ## How it fits together
 
@@ -47,9 +60,9 @@ make gitops-up (hack/gitops-up.sh)
   │                                           tailscale/operator-oauth, agent-lab-tailnet
   ├─ Argo CD                                  Helm, argocd-values.yaml
   └─ root Application "agent-lab"             root-app.yaml -> apps/
-       wave -1  tailscale-operator            Helm chart, API server proxy on
        wave  0  observability, agents, company, trigger-bridge
-       wave  1  company-agents, slack-bot
+       wave  1  company-agents, slack-bot,
+                tailscale-operator            Helm chart, API server proxy on
        wave  2  tailnet-access                ingresses + RBAC (tailnet/)
 ```
 
@@ -91,10 +104,11 @@ Mac for the cluster; the Tailscale app is only for you to reach the apps.
    DNS name (looks like `tail1234.ts.net`).
 2. **Access controls:** merge [`tailscale/policy.hujson`](tailscale/policy.hujson)
    into your policy. Put real logins in `group:agent-lab-admins` and
-   `group:agent-lab-teammates`. The `tagOwners` must be in place before the
-   next step, because the OAuth client is tagged `tag:k8s-operator`. If your
-   policy still has the default allow-all rule, these grants restrict nothing
-   until you remove it.
+   `group:agent-lab-teammates`, and the same logins in its `tests` (the
+   console runs them on every save and refuses a policy that fails, which
+   catches a leftover allow-all rule). The `tagOwners` must be in place
+   before the next step, because the OAuth client is tagged
+   `tag:k8s-operator`.
 3. **Settings → OAuth clients → Generate OAuth client:** write scope on
    **Devices → Core**, **Keys → Auth Keys** and **General → Services**, each
    with tag `tag:k8s-operator`. Copy the client ID and secret; the secret is
@@ -119,7 +133,12 @@ OpenRouter) and the Slack tokens are the same ones the dev loop uses. Without
 both Slack tokens the `slack-bot` app stays Degraded; everything else works.
 
 To deploy a fork or a branch instead of `main` (for example, to try this
-directory before it is merged), set `GITOPS_REPO` and `GITOPS_REVISION`.
+directory before it is merged), set `GITOPS_REPO` and `GITOPS_REVISION`, and
+run from a checkout of that same revision.
+
+The script pushes skills through `localhost:5002` so it never meets Tilt's
+forward or macOS AirPlay Receiver on 5000; set `GITOPS_REGISTRY_PORT` if 5002
+is taken.
 
 ### 4. Bring it up
 
@@ -128,13 +147,26 @@ make gitops-up
 make gitops-status   # every app Synced and Healthy, six ingresses with an address
 ```
 
+Before it creates anything, the script checks `.env`, that Tailscale accepts
+the OAuth client, that `GITOPS_REVISION` exists and matches your `skills/`,
+that Docker has enough memory, that the registry port is free, and that no
+`agent-lab-*` devices are left on the tailnet from an earlier cluster. Each
+failure says what to fix.
+
 The first run pulls the kagent, Substrate and Argo CD images and takes a while.
-It leaves your kubectl context on `agent-lab-gitops`; the dev cluster is
-`kubectl config use-context agent-lab`.
+Your kubectl context is left as it was; the new cluster is context
+`agent-lab-gitops`.
 
 On the Machines page you should now see `agent-lab-k8s` (the operator) and six
-`agent-lab-*` proxies. Open `https://agent-lab-argocd.<tailnet>.ts.net` and
-sign in as `admin` with `make gitops-password`.
+`agent-lab-*` proxies. Open `https://agent-lab-argocd.<tailnet>.ts.net`, sign
+in as `admin` with the password from `make gitops-password`, then change it
+under User Info and delete the initial one:
+`kubectl --context agent-lab-gitops -n argocd delete secret argocd-initial-admin-secret`.
+For the `argocd` CLI, use `argocd login agent-lab-argocd.<tailnet>.ts.net --grpc-web`.
+
+Argo CD syncs whatever lands on `GITOPS_REVISION`, with cluster-admin. The
+repo is public, so turn on branch protection with required reviews for that
+branch in GitHub.
 
 ### 5. Keep the Mac awake
 
@@ -146,17 +178,21 @@ re-applies the node's proxy ARP setting, which resets when the node restarts.
 
 ### 6. Teammates
 
-Invite them to your tailnet (or share the devices with them), add their logins
-to `group:agent-lab-teammates`, then they:
+Invite them to your tailnet as members (sharing a device doesn't put them in
+your groups, so they'd get no access) and add their logins to
+`group:agent-lab-teammates`. Then they:
 
 ```bash
 # Install Tailscale and sign in, then open the apps by name, e.g.
-open https://agent-lab-kagent.tail1234.ts.net
+open https://agent-lab-grafana.tail1234.ts.net
 
-# Read-only kubectl, as their tailnet identity:
+# Read-only kubectl in the lab's namespaces, as their tailnet identity:
 tailscale configure kubeconfig agent-lab-k8s
 kubectl get agents -n kagent
 ```
+
+For the agents themselves, add them to the Slack workspace where the bot
+lives.
 
 ## Day 2
 
@@ -164,6 +200,9 @@ kubectl get agents -n kagent
   follows; it syncs within about three minutes (or press Refresh in the UI).
 - **Roll out new images:** CI publishes `sha-<short sha>` for every push to
   `main`. Bump `newTag` in [`overlays/images/kustomization.yaml`](overlays/images/kustomization.yaml).
+  Do this once right after this directory merges: the pinned `sha-7a015f8`
+  predates the Slack bot's `KAGENT_UI_URL`, so until then its approval links
+  say localhost.
 - **Change a skill:** `make skills`, commit the new digest, merge, then
   `make gitops-up` to push the new image into the cluster's registry.
 - **Change kagent's values** (`platform/kagent/`): `make gitops-up`.
@@ -190,12 +229,16 @@ make gitops-nuke   # remove the tailnet ingresses (their devices go too), then d
 ```
 
 After `gitops-nuke`, remove the operator's own device, `agent-lab-k8s`, on the
-Machines page. Revoke the OAuth client if you are done with it.
+Machines page. If the cluster was stopped when you ran it, the proxies can't
+log out, so remove every `agent-lab-*` machine there; the next `gitops-up`
+refuses to start while any are left. Revoke the OAuth client if you are done
+with it.
 
 ## Troubleshooting
 
 | Symptom | Likely cause |
 |---|---|
+| Grafana's data source tools fail for `k8s-triage` | mcp-grafana now signs in as `admin` with the `grafana-admin` Secret; check that it exists in `observability` and restart `mcp-grafana` |
 | `tailscale-operator` pod in CrashLoopBackOff, OAuth or "requested tags" error | the OAuth client lacks a scope, isn't tagged `tag:k8s-operator`, or `tagOwners` is missing a tag |
 | ingress has no address, proxy pod logs "requested tags ... are invalid or not permitted" | `tag:agent-lab-apps` / `tag:agent-lab-admin` not owned by `tag:k8s-operator` in the policy |
 | name resolves but the browser can't connect | your login isn't in a group the grant allows, or HTTPS certificates are off |
