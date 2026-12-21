@@ -1,0 +1,27 @@
+# The Slack bot from the published trigger-bridge image. KAGENT_UI_URL makes
+# the "answer it in the kagent UI" links point at the UI's tailnet name
+# instead of slack.yaml's localhost one.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../triggers/slack/deploy
+components:
+  - ../images
+patches:
+  - target:
+      kind: Deployment
+      name: slack-bot
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/0
+        value:
+          name: TAILNET_DOMAIN
+          valueFrom:
+            configMapKeyRef:
+              name: agent-lab-tailnet
+              key: domain
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: KAGENT_UI_URL
+          value: https://agent-lab-kagent.$(TAILNET_DOMAIN)

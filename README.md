@@ -335,9 +335,12 @@ Step-by-step versions of the first few are in [docs/recipes.md](docs/recipes.md)
   `hack/ate.sh get actors -a kagent`, then send it another message.
 - **Alerting loop:** install kube-prometheus-stack and add an Alertmanager
   `webhook_config` pointing at `http://trigger-bridge.kagent-triggers.svc:8080/webhooks/alert`.
-- **GitOps:** everything except the install is plain manifests or kustomize.
-  `kagent install --dry-run` writes the exact Helm commands and values, a
-  starting point for managing the install from Argo CD or Flux instead.
+- **GitOps and sharing with teammates:** [`deploy/gitops/`](deploy/gitops/README.md)
+  runs the lab as a second minikube profile that Argo CD deploys from this
+  repo, with the kagent UI, Grafana, Argo CD and kubectl reachable only over
+  your tailnet (`make gitops-up`). kagent itself is still installed by its
+  CLI; `kagent install --dry-run` writes the exact Helm commands and values if
+  you want Argo CD to own that too.
 
 ## Repo layout
 
@@ -346,6 +349,7 @@ Tiltfile                     dev loop: cluster check, install, agents, bridge, d
 Makefile                     shortcuts; `make help`
 .env.example                 model keys and overrides (copy to .env, gitignored)
 docs/                        index, architecture, recipes, troubleshooting, security, releasing
+deploy/gitops/               Argo CD app-of-apps, tailnet ingress and RBAC, Tailscale policy (make gitops-up)
 hack/                        cluster-up/down, kagent install/uninstall, invoke, port-forward, ate
 platform/kagent/             kagent CLI config (pinned versions) and chart values
 platform/observability/      Grafana stack (Loki, Tempo, Prometheus), Alloy, mcp-grafana

@@ -1,0 +1,44 @@
+# The operator's API server proxy (auth mode) sends each kubectl request as the
+# caller's tailnet login, plus the Kubernetes groups that the tailnet policy
+# grants them (tailscale/policy.hujson, tailscale.com/cap/kubernetes). These
+# bindings give those groups their rights. Anyone without a grant gets no
+# rights at all.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: agent-lab-tailnet-admins
+subjects:
+  - kind: Group
+    name: agent-lab:admins
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: cluster-admin
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: agent-lab-tailnet-teammates
+subjects:
+  - kind: Group
+    name: agent-lab:teammates
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: view
+  apiGroup: rbac.authorization.k8s.io
+---
+# `view` covers built-in kinds only (and never Secrets). This adds read access
+# to kagent's and Argo CD's objects, so teammates can see agents, Sessions'
+# owners and sync state with kubectl.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agent-lab-view-crds
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules:
+  - apiGroups: [api.kagent.dev, argoproj.io]
+    resources: ["*"]
+    verbs: [get, list, watch]

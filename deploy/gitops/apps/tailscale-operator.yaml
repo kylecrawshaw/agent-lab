@@ -1,0 +1,47 @@
+# The Tailscale Kubernetes operator: the "tailscale" ingress class that puts
+# each app on your tailnet (tailnet/ingress.yaml), and the Kubernetes API
+# server proxy that lets teammates use kubectl as their tailnet identity.
+#
+# Its OAuth client is NOT here: hack/gitops-up.sh writes the operator-oauth
+# Secret from TS_OAUTH_CLIENT_ID and TS_OAUTH_CLIENT_SECRET in .env. With no
+# oauth.clientId in the values, the chart uses that Secret as is.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tailscale-operator
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: default
+  source:
+    repoURL: https://pkgs.tailscale.com/helmcharts
+    chart: tailscale-operator
+    targetRevision: 1.106.6
+    helm:
+      releaseName: tailscale-operator
+      valuesObject:
+        operatorConfig:
+          # The operator's own tailnet device. With the API server proxy on,
+          # this is the name teammates pass to `tailscale configure kubeconfig`.
+          hostname: agent-lab-k8s
+          defaultTags: ["tag:k8s-operator"]
+        proxyConfig:
+          # Ingresses in tailnet/ingress.yaml set their own tag; this is only
+          # the fallback.
+          defaultTags: ["tag:k8s"]
+        apiServerProxyConfig:
+          # Auth mode: each request is impersonated as the caller's tailnet
+          # identity, plus the groups the tailnet policy grants
+          # (tailscale/policy.hujson). tailnet/rbac.yaml binds those groups.
+          mode: "true"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tailscale
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
