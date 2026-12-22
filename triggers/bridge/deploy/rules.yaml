@@ -84,3 +84,62 @@ polls: []
 #    prompt: |
 #      Report the checks on all open pull requests in owner/name.
 #      It is {{ .Time }}.
+
+# GitHub: a GitHub App's webhooks and GitHub Actions jobs. These are served on
+# the bridge's second port (8081, Service trigger-bridge-github), which is the
+# only port the Cloudflare Tunnel publishes. Every request there is
+# authenticated before it is routed:
+#
+#   POST /github/webhook          signed with the App's webhook secret
+#                                 (X-Hub-Signature-256, GITHUB_WEBHOOK_SECRET)
+#   POST /github/actions/<rule>   bearer GitHub Actions OIDC token, checked
+#                                 against GitHub's keys, `audience` and the
+#                                 rule's allow list
+#
+# The listener starts once either list has a rule. Setup (App, secret, tunnel,
+# workflow): triggers/github/README.md.
+#
+# Event prompts see .Event .Action .Delivery .Repository .Sender .Rule and
+# .Payload (the whole payload). Actions prompts see .Claims (.Claims.Repository
+# .Claims.Ref .Claims.SHA .Claims.WorkflowRef .Claims.Actor .Claims.RunID...),
+# .RunURL, .Body (the JSON body, decoded), .Raw and .Rule.
+github:
+  # issuer: https://token.actions.githubusercontent.com   # GHES: https://HOST/_services/token
+  audience: agent-lab-trigger-bridge
+  events: []
+  #  # Report the checks on a pull request when it opens or gets new commits.
+  #  - name: pr-checks
+  #    agent: kagent/pr-checks-watcher
+  #    match:
+  #      events: [pull_request]
+  #      actions: [opened, synchronize, ready_for_review]
+  #      repositories: ["kylecrawshaw/agent-lab"]
+  #      ignoreBots: true            # don't react to the coder agent's own pushes
+  #    prompt: |
+  #      {{ .Sender }} {{ .Action }} pull request #{{ .Payload.number }} in {{ .Repository }}:
+  #      "{{ .Payload.pull_request.title }}" ({{ .Payload.pull_request.html_url }}).
+  #      Report the state of its checks.
+  #
+  #  # Draft release notes when a release is published.
+  #  - name: release-notes
+  #    agent: kagent/release-notes-writer
+  #    match:
+  #      events: [release]
+  #      actions: [published]
+  #    prompt: |
+  #      {{ .Repository }} published release {{ .Payload.release.tag_name }}.
+  #      Write release notes for it from the pull requests merged since the previous release.
+  actions: []
+  #  # A workflow calls this when its tests fail on main; see
+  #  # triggers/github/examples/on-failure.yaml.
+  #  - name: ci-failure
+  #    agent: kagent/coder
+  #    allow:
+  #      repositories: [kylecrawshaw/agent-lab]   # required
+  #      # repositoryIDs: ["123456789"]          # pin the id too; names can be reused
+  #      refs: [refs/heads/main]
+  #      workflows: [kylecrawshaw/agent-lab/.github/workflows/test.yaml]
+  #      events: [push]
+  #    prompt: |
+  #      The "{{ .Body.job }}" job failed on {{ .Claims.Repository }} at {{ .Claims.SHA }}
+  #      ({{ .RunURL }}). Find the cause and open a pull request with a fix.

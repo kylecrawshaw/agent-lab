@@ -60,6 +60,29 @@ Mitigations, none of which is applied by default:
   `http_config.authorization` block for this. Until someone writes it, treat
   the endpoints as open.
 
+## The GitHub listener is the one public endpoint
+
+`triggers/github/deploy/cloudflared.yaml` (on only when
+`CLOUDFLARE_TUNNEL_TOKEN` is in `.env`) publishes the bridge's second port,
+8081, through a Cloudflare Tunnel. That port serves only the GitHub routes in
+`internal/github/handler.go`, and each request there is authenticated before
+it is parsed or routed:
+
+- `POST /github/webhook` requires a valid `X-Hub-Signature-256` HMAC under the
+  App's webhook secret, and refuses everything when no secret is set. Each
+  delivery id runs once.
+- `POST /github/actions/{rule}` requires a GitHub Actions OIDC token for the
+  configured audience whose `repository` (and optionally ref, workflow,
+  environment, event, repository id) the rule allows. A rule cannot be loaded
+  without `allow.repositories`. Each token starts one run.
+
+The tunnel targets the `trigger-bridge-github` Service, which has only port
+8081, so the unauthenticated routes above are not reachable through it. What a
+caller that passes these checks can do is limited to the prompts the rules
+render; the payload text still reaches the agent, so treat issue and pull
+request text as untrusted input to the model, and keep `requireApproval` on
+write tools. Details: [triggers/github/README.md](../triggers/github/README.md).
+
 ## Who can approve a tool call
 
 Tools marked `requireApproval: true` (for example the coder's seven GitHub

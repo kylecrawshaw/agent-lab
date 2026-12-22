@@ -1,0 +1,35 @@
+# Example: ask the coder agent to look at a failed test run on main.
+# Copy into .github/workflows/ of the repository the rule allows; it is not
+# active here. Needs the ci-failure rule from triggers/bridge/deploy/rules.yaml
+# (commented out there) and a repository variable AGENT_BRIDGE_URL set to the
+# tunnel's public URL.
+name: test
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: make test
+
+  ask-agent:
+    needs: test
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # the job's OIDC token is its only credential
+      contents: read
+    steps:
+      # Pin to a commit sha of agent-lab in real use.
+      - uses: kylecrawshaw/agent-lab/.github/actions/invoke-agent@main
+        with:
+          bridge-url: ${{ vars.AGENT_BRIDGE_URL }}
+          rule: ci-failure
+          body: '{"job": "test"}'

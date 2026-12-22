@@ -52,6 +52,9 @@ spec:
       serviceAccountName: trigger-bridge
       securityContext:
         runAsNonRoot: true
+        # Group of the mounted github-webhook Secret files (mode 0440), the
+        # image's nonroot user.
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -67,6 +70,10 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            # GitHub App webhooks and Actions calls, authenticated (see the
+            # github section of rules.yaml). Only this port is published.
+            - name: github
+              containerPort: 8081
           readinessProbe:
             httpGet:
               path: /healthz
@@ -85,10 +92,22 @@ spec:
           volumeMounts:
             - name: rules
               mountPath: /etc/trigger-bridge
+            - name: github-webhook
+              mountPath: /etc/trigger-bridge-github
+              readOnly: true
       volumes:
         - name: rules
           configMap:
             name: trigger-bridge-rules
+        # GITHUB_WEBHOOK_SECRET (and _PREVIOUS while rotating), from .env via
+        # hack/secrets.sh. Optional: without it the bridge refuses every
+        # GitHub webhook delivery. Read per delivery, so a new secret needs no
+        # restart.
+        - name: github-webhook
+          secret:
+            secretName: github-webhook
+            optional: true
+            defaultMode: 0440
 ---
 apiVersion: v1
 kind: Service
@@ -102,3 +121,18 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+---
+# The GitHub port alone, so a tunnel pointed at this Service cannot reach the
+# unauthenticated /webhooks and /invoke routes on 8080.
+apiVersion: v1
+kind: Service
+metadata:
+  name: trigger-bridge-github
+  namespace: kagent-triggers
+spec:
+  selector:
+    app.kubernetes.io/name: trigger-bridge
+  ports:
+    - name: github
+      port: 8081
+      targetPort: github

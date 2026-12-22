@@ -13,15 +13,16 @@ directory has one that covers the common cases.
 
 ## trigger-bridge
 
-A small Go service (`triggers/bridge`) with three inputs and one output:
+A small Go service (`triggers/bridge`) with four inputs and one output:
 
 | Input | How it fires | Rule section |
 |---|---|---|
 | Kubernetes Events | watches `events.k8s.io/v1` cluster-wide, matches type, reason, kind, namespace and note text, with a per-object cooldown | `events:` |
 | HTTP webhooks | `POST /webhooks/<rule>` renders the rule's prompt from the JSON body; `POST /invoke/<ns>/<agent>` sends the body as is | `webhooks:` |
 | Timers | fires a prompt at an agent every `interval` (default 5m, minimum 30s), each time in a new Session. Ships off, with a commented `pr-checks` example that polls all checks on a repository's open pull requests | `polls:` |
+| GitHub | `POST /github/webhook` takes a GitHub App's signed webhooks; `POST /github/actions/<rule>` takes calls from Actions jobs signed in with their OIDC token. Served on a separate port (8081) that a Cloudflare Tunnel can publish; see [github/README.md](github/README.md) | `github:` |
 
-All three end in the same A2A `SendMessage` call. Everything is configured in
+All of them end in the same A2A `SendMessage` call. Everything is configured in
 [`bridge/deploy/rules.yaml`](bridge/deploy/rules.yaml); Tilt turns it into a
 ConfigMap whose name hashes its content, so saving the file rolls the bridge.
 

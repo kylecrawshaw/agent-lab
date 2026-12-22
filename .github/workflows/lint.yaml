@@ -61,7 +61,7 @@ jobs:
       - name: Render kustomizations
         run: |
           set -e
-          for d in agents triggers/bridge/deploy triggers/slack/deploy company \
+          for d in agents triggers/bridge/deploy triggers/slack/deploy triggers/github/deploy company \
                    platform/observability agents/company agents/connectors/*/; do
             echo "kubectl kustomize $d"
             kubectl kustomize "$d" >/dev/null
