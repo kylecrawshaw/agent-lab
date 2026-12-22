@@ -87,7 +87,7 @@ polls: []
 
 # GitHub: a GitHub App's webhooks and GitHub Actions jobs. These are served on
 # the bridge's second port (8081, Service trigger-bridge-github), which is the
-# only port the Cloudflare Tunnel publishes. Every request there is
+# only port the github-tunnel (hack/github-tunnel.sh) publishes. Every request there is
 # authenticated before it is routed:
 #
 #   POST /github/webhook          signed with the App's webhook secret

@@ -16,9 +16,16 @@ repository (for webhooks) or repository, ref, workflow, environment and event
 (for Actions) pick an agent and a prompt template.
 
 ```
-GitHub App webhook ──┐                     ┌─ trigger-bridge :8081 (GitHub routes only)
-                     ├─ Cloudflare Tunnel ─┤     verify → route → A2A SendMessage → agent
-Actions job (OIDC) ──┘   (cloudflared pod) └─ :8080 /webhooks /invoke stay in-cluster
+GitHub App webhook ──┐   https://<random>.trycloudflare.com
+                     ├─ cloudflared quick tunnel (on your machine)
+Actions job (OIDC) ──┘        │
+                              ▼
+               localhost:8093 (Tilt port-forward)
+                              ▼
+               trigger-bridge :8081, GitHub routes only
+               verify → route → A2A SendMessage → agent
+
+               :8080 /webhooks /invoke are never tunneled
 ```
 
 ## What is checked
@@ -60,26 +67,34 @@ Actions job (OIDC) ──┘   (cloudflared pod) └─ :8080 /webhooks /invoke 
 
 ## Setup
 
-You need the lab running (`make up`), a Cloudflare account with a domain on it,
-and a GitHub account that can create Apps.
+You need the lab running (`make up`), `cloudflared` on your machine
+(`brew install cloudflared`), and a GitHub account that can create Apps. No
+Cloudflare account is needed.
 
 ### 1. Tunnel
 
-1. In the Cloudflare dashboard, **Zero Trust → Networks → Tunnels → Create a
-   tunnel → Cloudflared**. Name it (for example `agent-lab`) and copy the token
-   from the install command.
-2. Add a **public hostname**, for example `agents.example.com`, with service
-   `HTTP` and URL
-   `trigger-bridge-github.kagent-triggers.svc.cluster.local:8081`. Set the path
-   to `^/github/` so nothing else is forwarded.
-3. Put the token in `.env` as `CLOUDFLARE_TUNNEL_TOKEN`. Tilt runs
-   `hack/secrets.sh` and starts the `cloudflared` resource.
+The tunnel is a Cloudflare **quick tunnel**: `cloudflared` runs on your
+machine, gets a random `https://<words>.trycloudflare.com` address and forwards
+it to Tilt's port-forward of the bridge's GitHub port (`localhost:8093`,
+`BRIDGE_GITHUB_PORT`). Nothing about it runs in the cluster.
 
-Do not put Cloudflare Access in front of this hostname: GitHub cannot sign in
-to it. The bridge's own checks are the gate. The tunnel forwards only to
-`trigger-bridge-github`, a Service with just the GitHub port, so the
-unauthenticated `/webhooks` and `/invoke` routes on 8080 stay unreachable from
-outside.
+Tilt starts it as the `github-tunnel` resource whenever `GITHUB_APP_ID` or
+`GITHUB_WEBHOOK_SECRET` is set in `.env` (`make github-tunnel` runs it by
+hand). Its log shows the URL, which is also written to `.tunnel/github-url`.
+
+Things to know about quick tunnels:
+
+- **The address changes every time the tunnel starts.** Step 2's
+  `make github-app-url` points the App at the new one; with `GITHUB_APP_ID` set
+  the tunnel does it for you on start.
+- They are meant for testing: no uptime guarantee, and deliveries sent while
+  the tunnel is down fail (redeliver them from the App's Advanced tab).
+- `cloudflared` refuses to start one while `~/.cloudflared/config.yaml` exists;
+  move that file aside if you also use named tunnels.
+
+The random address is not the gate; the bridge's checks are. The tunnel points
+only at the GitHub port, so the unauthenticated `/webhooks` and `/invoke`
+routes on 8080 are never reachable through it.
 
 ### 2. GitHub App
 
@@ -87,7 +102,8 @@ outside.
    `GITHUB_WEBHOOK_SECRET`.
 2. **Settings → Developer settings → GitHub Apps → New GitHub App** (or the
    same under an organization):
-   - **Webhook URL:** `https://agents.example.com/github/webhook`
+   - **Webhook URL:** any https placeholder, for example
+     `https://example.com/github/webhook`; `make github-app-url` replaces it.
    - **Webhook secret:** the value from step 1
    - **Permissions** (read-only is enough to receive these events): Metadata;
      Pull requests; Issues; Checks; Contents. Add others only for events you
@@ -95,10 +111,26 @@ outside.
    - **Subscribe to events:** the ones your rules use, for example Pull
      request, Issues, Check run, Release.
    - **Where can this App be installed:** Only on this account.
-3. **Install App** and pick the repositories it should send events for. That
+3. On the App's page, note the **App ID** and **Generate a private key**. Keep
+   the `.pem` outside the repository and add both to `.env`:
+
+   ```bash
+   GITHUB_APP_ID=123456
+   GITHUB_APP_PRIVATE_KEY_FILE=$HOME/.config/agent-lab/github-app.pem
+   ```
+
+4. **Install App** and pick the repositories it should send events for. That
    installation list is the first filter; `match.repositories` in the rules is
    the second.
-4. In the App's **Advanced** tab, the `ping` delivery should show `200`.
+5. Run `make github-app-url` (or press **github-app-url** in Tilt). It signs a
+   short-lived App JWT with the private key and calls GitHub's
+   `PATCH /app/hook/config`, setting the webhook URL to
+   `<tunnel>/github/webhook`, the content type to JSON and the secret to
+   `GITHUB_WEBHOOK_SECRET`, so the App and the bridge always agree. Pass
+   `URL=https://...` to use another address. From then on the tunnel runs this
+   itself each time it gets a new address.
+6. In the App's **Advanced** tab, **Redeliver** the `ping` delivery; it should
+   show `200`.
 
 The App only delivers events here. The agents still call GitHub with
 `GITHUB_TOKEN` from `.env` (the `mcp-github` Secret); switching them to the
@@ -126,7 +158,7 @@ jobs:
     steps:
       - uses: kylecrawshaw/agent-lab/.github/actions/invoke-agent@<commit sha>
         with:
-          bridge-url: ${{ vars.AGENT_BRIDGE_URL }}   # https://agents.example.com
+          bridge-url: ${{ vars.AGENT_BRIDGE_URL }}   # the tunnel URL
           rule: ci-failure
           body: '{"job": "test"}'
           # wait: 'true' holds the step until the agent answers
@@ -135,6 +167,12 @@ jobs:
 [`examples/on-failure.yaml`](examples/on-failure.yaml) is a full workflow. The
 action needs no repository secret: the job's OIDC token is its credential, and
 it is only good for a few minutes and one run.
+
+Because the tunnel address changes, keep it in the repository variable
+`AGENT_BRIDGE_URL`. List the repositories in `GITHUB_BRIDGE_URL_REPOS` in
+`.env` (comma-separated `owner/name`) and `make github-app-url` sets that
+variable on each of them with the `gh` CLI, along with the App's webhook URL.
+A job that runs while the tunnel is down fails at the call.
 
 ## Trying it locally
 
@@ -163,9 +201,14 @@ GITHUB_WEBHOOK_SECRET=... go run ./cmd/trigger-bridge --config deploy/rules.yaml
 
 ## Other ways in
 
+- **A named Cloudflare Tunnel** gives a fixed hostname on your own domain if
+  the changing address gets in the way: create it in the Cloudflare dashboard,
+  point its public hostname at `localhost:8093` (or at
+  `trigger-bridge-github.kagent-triggers.svc.cluster.local:8081` from a
+  connector in the cluster) and run `make github-app-url URL=https://...` once.
 - **Tailscale Funnel** can publish the same port from the Mac
-  (`tailscale funnel`), if you would rather not use Cloudflare. Point it at the
-  `8093` port-forward. The bridge's checks do not change.
+  (`tailscale funnel 8093`). Run `make github-app-url URL=https://...` with its
+  address. The bridge's checks do not change.
 - **Self-hosted runner on the tailnet.** If every caller is an Actions job on a
   runner that can reach the cluster, you can skip the tunnel and call
   `trigger-bridge-github` directly; the OIDC check still applies. App webhooks

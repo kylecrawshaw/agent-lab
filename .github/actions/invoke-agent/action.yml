@@ -14,7 +14,7 @@ name: Invoke agent-lab agent
 description: Calls an agent-lab trigger-bridge github.actions rule with this job's GitHub OIDC token.
 inputs:
   bridge-url:
-    description: Public base URL of the bridge's GitHub listener (the Cloudflare Tunnel hostname), e.g. https://agents.example.com
+    description: Public base URL of the bridge's GitHub listener (the tunnel URL), usually vars.AGENT_BRIDGE_URL
     required: true
   rule:
     description: Name of the github.actions rule in the bridge's rules.yaml.

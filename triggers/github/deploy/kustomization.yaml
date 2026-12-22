@@ -1,5 +1,0 @@
-# Applied by Tilt only when CLOUDFLARE_TUNNEL_TOKEN is set in .env.
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-resources:
-  - cloudflared.yaml

@@ -188,7 +188,7 @@ Events and serves webhooks, both configured in
 [`triggers/bridge/deploy/rules.yaml`](triggers/bridge/deploy/rules.yaml), and
 calls the A2A endpoint with a `messageId` derived from the input so a retry
 never starts a second run. GitHub App webhooks and GitHub Actions jobs can
-start agents too, through a Cloudflare Tunnel to the bridge's authenticated
+start agents too, through a temporary cloudflared tunnel to the bridge's authenticated
 GitHub port: see [triggers/github/README.md](triggers/github/README.md).
 
 ## Company agents, Slack, connectors and skills
@@ -377,7 +377,7 @@ company/                     fictional handbook, the company-kb MCP server and d
 tools/skillpack/             packs a skills library into a reproducible OCI image
 triggers/bridge/             Go service: Kubernetes Events and webhooks -> A2A (and the slack-bot binary)
 triggers/slack/              Slack app manifest and slack-bot config
-triggers/github/             GitHub App and Actions setup, the Cloudflare Tunnel connector
+triggers/github/             GitHub App and Actions setup (tunnel: hack/github-tunnel.sh)
 .github/actions/invoke-agent/  composite action: call an agent from a workflow with its OIDC token
 demo/                        crash-looping app and a sample Alertmanager payload
 test/hack/                   bats tests for the hack/ scripts

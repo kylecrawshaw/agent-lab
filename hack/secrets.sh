@@ -4,7 +4,6 @@
 #
 #   SLACK_BOT_TOKEN + SLACK_APP_TOKEN -> kagent-triggers/slack-bot
 #   GITHUB_WEBHOOK_SECRET (+ _PREVIOUS) -> kagent-triggers/github-webhook (GitHub App webhooks)
-#   CLOUDFLARE_TUNNEL_TOKEN           -> kagent-triggers/cloudflared
 #   STRIPE_API_KEY                    -> kagent/mcp-stripe   (Authorization: Bearer ...)
 #   LINEAR_API_KEY                    -> kagent/mcp-linear
 #   GITHUB_TOKEN                      -> kagent/mcp-github
@@ -16,7 +15,7 @@ set -euo pipefail
 # Only .env counts: a GITHUB_TOKEN or Slack token that happens to be exported
 # in your shell should not end up in the cluster.
 unset SLACK_BOT_TOKEN SLACK_APP_TOKEN STRIPE_API_KEY LINEAR_API_KEY GITHUB_TOKEN \
-  GITHUB_WEBHOOK_SECRET GITHUB_WEBHOOK_SECRET_PREVIOUS CLOUDFLARE_TUNNEL_TOKEN
+  GITHUB_WEBHOOK_SECRET GITHUB_WEBHOOK_SECRET_PREVIOUS
 source "$(dirname "$0")/lib.sh"
 need kubectl
 
@@ -61,13 +60,6 @@ if [[ -n "${GITHUB_WEBHOOK_SECRET:-}" ]]; then
   apply_secret kagent-triggers github-webhook "${github_webhook[@]}"
 else
   drop_secret kagent-triggers github-webhook
-fi
-
-# Cloudflare Tunnel token for triggers/github/deploy/cloudflared.yaml.
-if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]]; then
-  apply_secret kagent-triggers cloudflared "TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}"
-else
-  drop_secret kagent-triggers cloudflared
 fi
 
 for pair in stripe:STRIPE_API_KEY linear:LINEAR_API_KEY github:GITHUB_TOKEN; do

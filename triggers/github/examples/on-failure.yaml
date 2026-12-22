@@ -2,7 +2,8 @@
 # Copy into .github/workflows/ of the repository the rule allows; it is not
 # active here. Needs the ci-failure rule from triggers/bridge/deploy/rules.yaml
 # (commented out there) and a repository variable AGENT_BRIDGE_URL set to the
-# tunnel's public URL.
+# tunnel's public URL (make github-app-url keeps it current; see
+# GITHUB_BRIDGE_URL_REPOS in .env.example).
 name: test
 
 on:
