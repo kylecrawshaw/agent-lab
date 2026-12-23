@@ -2,36 +2,22 @@
 # (Substrate endpoints, the kagent-default WorkerPool and Harnesses).
 # Edit and save: Tilt re-runs the install, which is a helm upgrade.
 
-# The chart ships a set of ready-made agents. This lab keeps only k8s-agent as
-# a reference and defines its own in agents/. Each agent is compiled and
-# prepared on Substrate, so fewer agents means a faster, lighter minikube.
-k8s-agent:
-  enabled: true
-kgateway-agent:
-  enabled: false
-istio-agent:
-  enabled: false
-promql-agent:
-  enabled: false
-observability-agent:
-  enabled: false
-argo-rollouts-agent:
-  enabled: false
-helm-agent:
-  enabled: false
-cilium-policy-agent:
-  enabled: false
-cilium-manager-agent:
-  enabled: false
-cilium-debug-agent:
+# `kagent install` 1.1.0 turns on examples.enabled, which creates platform-agent
+# and six platform-* AgentTemplates on kagent-tools. The lab defines its own
+# agents in agents/, and each agent is compiled and prepared on Substrate, so
+# fewer agents means a faster, lighter minikube.
+examples:
   enabled: false
 
-# Uncomment to choose the model for the default ModelConfig.
-# providers:
-#   openAI:
-#     model: gpt-5-mini
-#   anthropic:
-#     model: claude-haiku-4-5
+# Model for the default ModelConfig. The kagent CLI used to choose gpt-5-mini
+# for OpenAI; the 1.1.0 CLI sets no model and the chart default is
+# gpt-6.1-terra, so the lab pins it. MODEL_PROVIDER=OpenRouter sets its own
+# model on top of this (hack/kagent-install.sh).
+providers:
+  openAI:
+    model: gpt-5-mini
+  # anthropic:
+  #   model: claude-haiku-4-5
 
 config:
   # OpenTelemetry traces from the kagent controller (A2A gateway, sessions,

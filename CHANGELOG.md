@@ -27,5 +27,6 @@ tagged yet, so everything below is unreleased.
 - CI discovers Go modules from `go.mod` files instead of a hard-coded list.
 - `lint.yml` and `test.yml` renamed to `lint.yaml` and `test.yaml`.
 - README: architecture diagram and troubleshooting moved to `docs/`.
+- kagent 1.0.2 to 1.1.0 and Agent Substrate 1.0.0 to 1.1.0. The kagent chart's example agents stay off (`examples.enabled: false`), the ten `*-agent.enabled` values that neither chart reads are gone, and the OpenAI default model stays `gpt-5-mini`. `hack/kagent-install.sh` stops on a cluster that runs an older kagent minor unless `KAGENT_UPGRADE_IN_PLACE=1`. Action required: `make kagent-cli`, then `make nuke && make up`.
 
 [Unreleased]: https://github.com/kylecrawshaw/agent-lab/commits/main
