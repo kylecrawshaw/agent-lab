@@ -15,13 +15,13 @@ flowchart LR
     sb[slack-bot<br/>Socket Mode]
     kb[company-kb<br/>handbook MCP]
     reg[(registry<br/>skills images)]
-    subgraph kagent ["kagent 1.0.2 (namespace kagent)"]
+    subgraph kagent ["kagent 1.1.0 (namespace kagent)"]
       ctl[kagent-controller<br/>A2A gateway :8083]
       ui[kagent-ui :8080]
       tools[kagent-tool-server<br/>MCP]
       pg[(PostgreSQL)]
     end
-    subgraph substrate ["Agent Substrate 1.0.0 (ate-system)"]
+    subgraph substrate ["Agent Substrate 1.1.0 (ate-system)"]
       api[ate-api / router]
       wk[gVisor worker pods<br/>one actor per Session]
     end

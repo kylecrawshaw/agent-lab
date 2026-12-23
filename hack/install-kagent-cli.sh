@@ -10,7 +10,7 @@ source "$(dirname "$0")/lib.sh"
 need curl
 
 case "${KAGENT_VERSION}" in
-  1.0.2) ;;
+  1.1.0) ;;
   *) die "no pinned checksums for kagent ${KAGENT_VERSION}; add them to $0" ;;
 esac
 
@@ -22,10 +22,10 @@ case "$(uname -m)" in
 esac
 
 case "${os}-${arch}" in
-  darwin-arm64) want=01fdea62bde489cd36a8d2b100a8ec7361958718be43f9e2773cf6a818fe47d9 ;;
-  darwin-amd64) want=5817df641eec5bd4c8792b82fc43bbd30c97c0616e22e1fd793d27cfdefa142a ;;
-  linux-amd64) want=48f647fbb50fe478a8eebf8ad3fb8d16af3f432480e08906144e013c24ae8c2b ;;
-  linux-arm64) want=22c85a900d37a4bfb9657ac6517a81d8dd157bb4ce5457ce00cf84b605161af4 ;;
+  darwin-arm64) want=9339f2aee352d68462b5dd8f249502281e01039ccdddf511472aade802d12314 ;;
+  darwin-amd64) want=1dc755eaf99338bb4512708da2da273522b8de653a6573eaeeab0c16c92b52cb ;;
+  linux-amd64) want=72f0a3554eab349298ea7214b6910767fcc9f94fcf9450168bd02697cf7ec036 ;;
+  linux-arm64) want=a509191fa43f3ddf7f3174829f4af7be2206685bb1594e20267e3b4f5f5dcec6 ;;
   *) die "no kagent CLI release for ${os}-${arch}" ;;
 esac
 
