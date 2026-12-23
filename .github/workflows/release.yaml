@@ -23,7 +23,7 @@ jobs:
             echo "::error::'$TAG' is not a SemVer tag like v1.2.3 or v1.2.3-rc.1"
             exit 1
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
