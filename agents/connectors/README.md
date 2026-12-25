@@ -11,6 +11,7 @@ stores it as a Secret and applies the folder.
 | [`github/`](github/github.yaml) | `https://api.githubcopilot.com/mcp/readonly` | `release-notes-writer` | Marketing and support: customer-facing release notes from merged PRs | `GITHUB_TOKEN` |
 | [`github/`](github/coder.yaml) | the same, plus `https://api.githubcopilot.com/mcp/` for writes | `coder` | Engineering: a coding agent that opens pull requests | `GITHUB_TOKEN` with write access |
 | [`github/`](github/pr-checks.yaml) | the read-only endpoint | `pr-checks-watcher` | Engineering: reports all checks on a repository's open pull requests, polled by the bridge's `polls:` rule (see [triggers](../../triggers/README.md)) | `GITHUB_TOKEN` with Checks and Commit statuses read |
+| [`github/`](github/pr-reviewer.yaml) | the read-only endpoint, plus `https://api.githubcopilot.com/mcp/` for three comment tools | `pr-reviewer` | Engineering: reviews a pull request and posts PR and inline comments on its own, with no approval step; started by the bridge's `pr-review` GitHub rule | `GITHUB_TOKEN` with Pull requests read/write and Checks read |
 
 Each agent also gets the company handbook tools and skills from the Acme
 library, so for example the release notes come out in the brand voice from

@@ -6,5 +6,6 @@ resources:
   - github.yaml
   - coder.yaml
   - pr-checks.yaml
+  - pr-reviewer.yaml
 components:
   - ../../skills-library

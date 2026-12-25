@@ -106,20 +106,34 @@ polls: []
 github:
   # issuer: https://token.actions.githubusercontent.com   # GHES: https://HOST/_services/token
   audience: agent-lab-trigger-bridge
-  events: []
-  #  # Report the checks on a pull request when it opens or gets new commits.
-  #  - name: pr-checks
-  #    agent: kagent/pr-checks-watcher
-  #    match:
-  #      events: [pull_request]
-  #      actions: [opened, synchronize, ready_for_review]
-  #      repositories: ["kylecrawshaw/agent-lab"]
-  #      ignoreBots: true            # don't react to the coder agent's own pushes
-  #    prompt: |
-  #      {{ .Sender }} {{ .Action }} pull request #{{ .Payload.number }} in {{ .Repository }}:
-  #      "{{ .Payload.pull_request.title }}" ({{ .Payload.pull_request.html_url }}).
-  #      Report the state of its checks.
-  #
+  # No `repositories:` on these rules: they match every repository the GitHub App
+  # is installed on. Add `repositories: ["owner/name", "owner/*"]` to narrow one.
+  events:
+  # Report the checks on a pull request when it opens or gets new commits.
+  - name: pr-checks
+    agent: kagent/pr-checks-watcher
+    match:
+      events: [pull_request]
+      actions: [opened, synchronize, ready_for_review]
+      ignoreBots: true            # don't react to the coder agent's own pushes
+    prompt: |
+      {{ .Sender }} {{ .Action }} pull request #{{ .Payload.number }} in {{ .Repository }}:
+      "{{ .Payload.pull_request.title }}" ({{ .Payload.pull_request.html_url }}).
+      Report the state of its checks.
+
+  # Review a pull request when it opens or is marked ready. Not on every push:
+  # each run reads the whole diff. The agent posts its comments itself.
+  - name: pr-review
+    agent: kagent/pr-reviewer
+    match:
+      events: [pull_request]
+      actions: [opened, ready_for_review]
+      ignoreBots: true
+    prompt: |
+      Review pull request #{{ .Payload.number }} in {{ .Repository }}:
+      "{{ .Payload.pull_request.title }}" ({{ .Payload.pull_request.html_url }}),
+      opened by {{ .Sender }}.
+
   #  # Draft release notes when a release is published.
   #  - name: release-notes
   #    agent: kagent/release-notes-writer
