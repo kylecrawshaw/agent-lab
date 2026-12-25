@@ -23,7 +23,14 @@ type Config struct {
 	GatewayURL string `json:"gatewayURL"`
 	// UserID is sent as X-User-Id. kagent's default (unsecured) auth provider
 	// attributes Sessions to this user, so they show up in the UI for it.
+	// Ignored when TokenFile is set.
 	UserID string `json:"userID"`
+	// TokenFile is a projected ServiceAccount token (audience
+	// kagent-invocation), read before every request and sent as the bearer
+	// instead of X-User-Id; kagent then owns the bridge's runs by that
+	// ServiceAccount. The KAGENT_SA_TOKEN_FILE environment variable overrides
+	// it. Empty sends UserID, as before.
+	TokenFile string `json:"tokenFile"`
 	// RequestTimeout bounds one A2A call.
 	RequestTimeout Duration `json:"requestTimeout"`
 	// MaxInFlight caps concurrent agent invocations across all rules.

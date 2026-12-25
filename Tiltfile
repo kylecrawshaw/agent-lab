@@ -378,7 +378,10 @@ custom_build(
     disable_push=True,
     skips_local_docker=True,  # see company-kb above
 )
-bridge_yaml = kustomize('triggers/bridge/deploy')
+# With LAB_IDENTITY, the bridge sends kagent a projected ServiceAccount token
+# (audience kagent-invocation) instead of the shared X-User-Id header
+# (identity/triggers/bridge adds the triggers/bridge/deploy/identity component).
+bridge_yaml = kustomize('identity/triggers/bridge' if IDENTITY else 'triggers/bridge/deploy')
 k8s_yaml(bridge_yaml)
 # The rules ConfigMap name carries a content hash (see its kustomization.yaml).
 rules_cm = [o['metadata']['name'] for o in decode_yaml_stream(bridge_yaml) if o['kind'] == 'ConfigMap'][0]

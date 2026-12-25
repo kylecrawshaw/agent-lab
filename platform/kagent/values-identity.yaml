@@ -1,0 +1,20 @@
+# Per-person identity (LAB_IDENTITY=demo or locked, docs/identity.md).
+# hack/kagent-install.sh layers this file after values.yaml (and after the
+# OpenRouter values) only when LAB_IDENTITY is set; with it unset the chart
+# gets exactly what it got before. It rewrites localhost:8094 (Keycloak) and
+# localhost:8082 (kagent UI) when .env moves those ports.
+
+config:
+  server:
+    auth:
+      # kagent stays in insecure mode here; values-locked.yaml switches it.
+      # Setting serviceAccount turns on ServiceAccount authentication beside
+      # the mode: a bearer that is a Kubernetes ServiceAccount token for the
+      # fixed audience kagent-invocation is checked with a TokenReview, and
+      # the caller becomes "agent-lab" plus the account's UID. trigger-bridge
+      # and the Slack bot (which runs as the trigger-bridge ServiceAccount for
+      # runs nobody in Slack owns) send such a token. The chart adds the
+      # ClusterRole and binding for tokenreviews create when this is set
+      # (templates/rbac/invocation-auth.yaml).
+      serviceAccount:
+        authority: agent-lab

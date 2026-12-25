@@ -1,0 +1,38 @@
+# trigger-bridge with a service identity (LAB_IDENTITY, PR 2a). A component,
+# rendered with its base by identity/triggers/bridge: kustomize refuses an
+# overlay inside the folder of its own base (identity/README.md).
+#
+# The bridge sends a projected token of its ServiceAccount (audience
+# kagent-invocation, the one kagent's TokenReview checks) as its bearer
+# instead of X-User-Id: kagent then owns the runs it starts by that account,
+# whatever the auth mode. KAGENT_SA_TOKEN_FILE overrides tokenFile in
+# rules.yaml, so the rule file stays one file for both variants.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: trigger-bridge
+        namespace: kagent-triggers
+      spec:
+        template:
+          spec:
+            containers:
+              - name: bridge
+                env:
+                  - name: KAGENT_SA_TOKEN_FILE
+                    value: /var/run/secrets/kagent/token
+                volumeMounts:
+                  - name: kagent-token
+                    mountPath: /var/run/secrets/kagent
+                    readOnly: true
+            volumes:
+              - name: kagent-token
+                projected:
+                  sources:
+                    - serviceAccountToken:
+                        audience: kagent-invocation
+                        expirationSeconds: 3600
+                        path: token

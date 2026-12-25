@@ -15,6 +15,10 @@
 //	ACCESS_BROKER_URL       the broker's address (overrides identity.brokerURL)
 //	BROKER_BOT_TOKEN        bearer the bot presents to the broker's /v1 API
 //	SLACK_BOT_EVENTS_TOKEN  optional bearer the broker presents to /identity/events
+//	KAGENT_SA_TOKEN_FILE    projected ServiceAccount token (audience
+//	                        kagent-invocation) sent for runs with no Slack
+//	                        requester, which the trigger bridge starts under
+//	                        the same ServiceAccount
 //
 // See triggers/slack/README.md for creating the Slack app from its manifest.
 package main
@@ -356,9 +360,18 @@ func main() {
 			os.Exit(1)
 		}
 		broker := &identity.Client{BaseURL: cfg.Identity.BrokerURL, BotToken: botBearer, HTTP: &http.Client{Timeout: 10 * time.Second}}
-		client.Credentials = brokerCredentials(broker, auth.TeamID, cfg.UserID)
+		// Runs the trigger bridge started belong to its ServiceAccount; the
+		// bot runs as the same account and follows them with its token.
+		var service func(context.Context, string) (a2a.Credentials, error)
+		if f := strings.TrimSpace(os.Getenv("KAGENT_SA_TOKEN_FILE")); f != "" {
+			service = a2a.FileBearer(f)
+			log.Info("runs with no Slack requester use the ServiceAccount token", "file", f)
+		}
+		client.Credentials = brokerCredentials(broker, auth.TeamID, cfg.UserID, service)
 		people = brokerIdentity{broker: broker, team: auth.TeamID}
 		log.Info("identity mode: people sign in through the access broker", "broker", cfg.Identity.BrokerURL)
+	} else if os.Getenv("KAGENT_SA_TOKEN_FILE") != "" {
+		log.Warn("KAGENT_SA_TOKEN_FILE is used only with userIDMode identity; ignoring it", "mode", cfg.UserIDMode)
 	}
 	h := &slackbot.Handler{
 		Config:    cfg,
@@ -522,12 +535,17 @@ type tokenSource interface {
 
 // brokerCredentials is the a2a client's credentials hook in identity mode.
 // The subject is a bare Slack user ID (see Handler.userID); it becomes the
-// person's email and bearer token. The shared user (runs with no Slack
-// requester, hand-offs) is sent as X-User-Id with no bearer, as before. A
+// person's email and bearer token. The empty subject, a run with no Slack
+// requester, is sent with service (the ServiceAccount token the trigger
+// bridge also uses) when there is one. The shared user, and the empty
+// subject without service, is sent as X-User-Id with no bearer, as before. A
 // person who is not signed in comes back as a2a.ErrNoCredentials wrapping
 // identity.ErrNotSignedIn.
-func brokerCredentials(broker tokenSource, team, shared string) func(context.Context, string) (a2a.Credentials, error) {
+func brokerCredentials(broker tokenSource, team, shared string, service func(context.Context, string) (a2a.Credentials, error)) func(context.Context, string) (a2a.Credentials, error) {
 	return func(ctx context.Context, subject string) (a2a.Credentials, error) {
+		if subject == "" && service != nil {
+			return service(ctx, subject)
+		}
 		if subject == "" || subject == shared {
 			return a2a.Credentials{UserID: shared}, nil
 		}

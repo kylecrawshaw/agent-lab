@@ -26,7 +26,8 @@ type Config struct {
 	// every Slack conversation also shows up in the kagent UI. With "identity"
 	// each person signs in through the access broker and is sent as their
 	// own email with their own bearer token; UserID is then only used for
-	// runs that have no Slack requester.
+	// hand-offs (see runAs) and, when the bot has no ServiceAccount token
+	// (KAGENT_SA_TOKEN_FILE), for runs that have no Slack requester.
 	UserID     string `json:"userID"`
 	UserIDMode string `json:"userIDMode"`
 	// Identity configures userIDMode: identity.

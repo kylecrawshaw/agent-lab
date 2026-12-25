@@ -43,6 +43,8 @@ tagged yet, so everything below is unreleased.
   sends a person's token with `INVOKE_AS=alice` or `KAGENT_BEARER`. With the
   flag unset the two new pages are hidden from every caller and nothing else
   changes. See `docs/identity.md`.
+- trigger-bridge: with `LAB_IDENTITY` set (`identity/triggers/bridge`, which adds the `triggers/bridge/deploy/identity` component), the bridge sends a projected ServiceAccount token (audience `kagent-invocation`) instead of `X-User-Id`, so kagent owns the runs it starts by that ServiceAccount. New rule-file key `tokenFile`, overridden by `KAGENT_SA_TOKEN_FILE`.
+- Slack bot (identity mode): the bot runs as the `trigger-bridge` ServiceAccount and follows and decides runs with no Slack requester (`/watch`, the approval fallback channel) with that account's token.
 
 ### Changed
 - GitHub Actions are pinned to commit SHAs.
@@ -59,5 +61,12 @@ tagged yet, so everything below is unreleased.
 - `triggers/slack/deploy` manifests moved to `triggers/slack/deploy/base/` so the identity overlay can build on them; `kubectl kustomize triggers/slack/deploy` renders the same objects as before. The bot takes `--config-overlay` to lay a second file over `slack.yaml`.
 - Slack app manifest: bot scopes `users:read` and `users:read.email`. Run `make slack-app` and reinstall the app once.
 - Slack bot (identity mode): one kagent Session per thread and person. Answers are tagged with the person, each person recovers their own Session after a restart, `new` resets only the caller's, and someone joining another person's thread gets a Session of their own with the thread's agent (the newest Session of anyone in it), starting with the thread so far (30 messages, 6,000 characters) and a notice. Shared and perSlackUser modes are unchanged.
+- With `LAB_IDENTITY` set, kagent turns on ServiceAccount authentication
+  (`platform/kagent/values-identity.yaml`, authority `agent-lab`) and
+  trigger-bridge uses its `identity` overlay, so webhook and Event runs are
+  owned by the `trigger-bridge` ServiceAccount instead of `admin@kagent.dev`
+  and no longer appear under the default user in the kagent UI.
+  `hack/kagent-install.sh` now layers extra values files after `values.yaml`
+  in order (OpenRouter, then identity). See `docs/security.md`.
 
 [Unreleased]: https://github.com/kylecrawshaw/agent-lab/commits/main

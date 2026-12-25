@@ -60,6 +60,35 @@ Mitigations, none of which is applied by default:
   `http_config.authorization` block for this. Until someone writes it, treat
   the endpoints as open.
 
+### Who owns a webhook run
+
+On main the bridge calls kagent with the header `X-User-Id: admin@kagent.dev`,
+so its runs belong to kagent's default user and show up under it in the kagent
+UI. With `LAB_IDENTITY` set, the `triggers/bridge/deploy/identity` component
+(rendered by `identity/triggers/bridge`) mounts a projected ServiceAccount token for the audience `kagent-invocation`
+at `/var/run/secrets/kagent` and the bridge sends it as
+`Authorization: Bearer ...` instead of the header. kagent checks that token
+with a TokenReview (`config.server.auth.serviceAccount` in
+`platform/kagent/values-identity.yaml`, which also makes the chart add the
+`tokenreviews` ClusterRole) and records the run's owner as the authority
+`agent-lab` plus the `trigger-bridge` ServiceAccount's UID. So these runs no
+longer appear under the default user in the kagent UI.
+
+The Slack bot follows and approves those runs (`/watch`, the fallback
+channel), so with identity on it runs as the same `trigger-bridge`
+ServiceAccount and sends the same kind of token for runs nobody in Slack owns.
+Anyone who can create a pod with that ServiceAccount in `kagent-triggers`, or
+read the projected token from either pod, can act as the bridge in kagent
+until the token expires (about an hour).
+kagent forwards a run's bearer to every server with `tokenPassthrough`, so a
+bridge-started run hands that ServiceAccount token to company-kb, and to any
+other lab service that takes a person's token. Each of them checks for its own
+audience and refuses a token for `kagent-invocation`, so the run gets no
+handbook tools; a server added with `tokenPassthrough` that does not check the
+audience could replay the token at kagent as the bridge.
+This does not add authentication to the webhook endpoints themselves: they
+are as open as described above.
+
 ## Who can approve a tool call
 
 Tools marked `requireApproval: true` (for example the coder's seven GitHub
