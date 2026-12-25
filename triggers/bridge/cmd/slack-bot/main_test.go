@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/slack-go/slack"
 	"github.com/slack-go/slack/slackevents"
 
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/a2a"
+	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/identity"
 	"github.com/kylecrawshaw/agent-lab/triggers/bridge/internal/slackbot"
 )
 
@@ -45,5 +49,55 @@ func TestToAction(t *testing.T) {
 	}
 	if _, ok := toAction(slack.InteractionCallback{Type: slack.InteractionTypeViewSubmission}); ok {
 		t.Error("only block_actions carry the buttons")
+	}
+}
+
+type fakeTokens struct {
+	calls []string
+	err   error
+}
+
+func (f *fakeTokens) Token(_ context.Context, team, user string) (identity.Token, error) {
+	f.calls = append(f.calls, team+"/"+user)
+	if f.err != nil {
+		return identity.Token{}, f.err
+	}
+	return identity.Token{Access: "jwt-" + user, Email: "alice@example.com"}, nil
+}
+
+func TestBrokerCredentials(t *testing.T) {
+	ctx := context.Background()
+	ft := &fakeTokens{}
+	hook := brokerCredentials(ft, "T1", "admin@kagent.dev")
+
+	// The shared user (no Slack requester, hand-offs) never asks the broker.
+	for _, subject := range []string{"admin@kagent.dev", ""} {
+		c, err := hook(ctx, subject)
+		if err != nil || c.UserID != "admin@kagent.dev" || c.Bearer != "" {
+			t.Errorf("shared %q: %+v %v", subject, c, err)
+		}
+	}
+	if len(ft.calls) != 0 {
+		t.Errorf("broker called for the shared user: %v", ft.calls)
+	}
+	c, err := hook(ctx, "UALICE")
+	if err != nil || c.UserID != "alice@example.com" || c.Bearer != "jwt-UALICE" {
+		t.Errorf("person: %+v %v", c, err)
+	}
+	if len(ft.calls) != 1 || ft.calls[0] != "T1/UALICE" {
+		t.Errorf("broker calls = %v", ft.calls)
+	}
+
+	ft.err = identity.ErrNotSignedIn{Reason: identity.ReasonNone}
+	_, err = hook(ctx, "UBOB")
+	if !errors.Is(err, a2a.ErrNoCredentials) {
+		t.Errorf("not signed in: %v, want a2a.ErrNoCredentials", err)
+	}
+	if e, ok := identity.IsNotSignedIn(err); !ok || e.Reason != identity.ReasonNone {
+		t.Errorf("not signed in: %v, want the broker's reason kept", err)
+	}
+	ft.err = errors.New("access broker /v1/token: HTTP 503")
+	if _, err = hook(ctx, "UBOB"); err == nil || errors.Is(err, a2a.ErrNoCredentials) {
+		t.Errorf("broker down: %v, want a plain error, not a sign-in", err)
 	}
 }

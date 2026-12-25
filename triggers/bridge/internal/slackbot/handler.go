@@ -380,9 +380,17 @@ func (h *Handler) help() string {
 	return b.String()
 }
 
+// userID is who a call for slackUser runs as. In identity mode it is the bare
+// Slack user ID, which the a2a client's credentials hook turns into the
+// person's email and bearer token. A run with no Slack user ("") always
+// runs as Config.UserID.
 func (h *Handler) userID(slackUser string) string {
-	if h.Config.UserIDMode == "perSlackUser" && slackUser != "" {
+	switch {
+	case slackUser == "":
+	case h.Config.UserIDMode == "perSlackUser":
 		return "slack:" + slackUser
+	case h.Config.UserIDMode == "identity":
+		return slackUser
 	}
 	return h.Config.UserID
 }

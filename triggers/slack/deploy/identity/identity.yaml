@@ -1,0 +1,7 @@
+# Laid over base/slack.yaml by the bot's --config-overlay flag when LAB_IDENTITY
+# is set: each Slack person signs in through the access broker and talks to
+# agents as themselves (their email and their own bearer token). Runs with no
+# Slack requester keep userID from slack.yaml.
+userIDMode: identity
+identity:
+  brokerURL: http://access-broker.access-broker.svc.cluster.local:8080

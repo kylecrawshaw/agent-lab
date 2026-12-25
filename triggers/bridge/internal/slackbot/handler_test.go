@@ -280,13 +280,13 @@ func (f *fakeKagent) SendMessage(_ context.Context, req *a2atypes.SendMessageReq
 func setup(t *testing.T) (*Handler, *fakeSlack, *fakeKagent) {
 	t.Helper()
 	_, file, _, _ := runtime.Caller(0)
-	raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "slack", "deploy", "slack.yaml"))
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "slack", "deploy", "base", "slack.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := ParseConfig(raw)
 	if err != nil {
-		t.Fatalf("triggers/slack/deploy/slack.yaml: %v", err)
+		t.Fatalf("triggers/slack/deploy/base/slack.yaml: %v", err)
 	}
 	cfg.Channels = map[string]string{"CHR": "kagent/people-ops"}
 	fk := &fakeKagent{}

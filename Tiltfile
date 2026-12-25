@@ -394,14 +394,16 @@ k8s_resource(
 
 # Slack -> agents over Socket Mode (no public URL needed). Runs only when both
 # tokens are in .env; see triggers/slack/README.md to create the Slack app.
+# With LAB_IDENTITY, the identity overlay asks people to sign in and sends
+# each request with their own token from the access broker.
 if ENV.get('SLACK_BOT_TOKEN') and ENV.get('SLACK_APP_TOKEN'):
-    slack_yaml = kustomize('triggers/slack/deploy')
+    slack_yaml = kustomize('triggers/slack/deploy/identity' if IDENTITY else 'triggers/slack/deploy')
     k8s_yaml(slack_yaml)
     k8s_resource(
         'slack-bot',
         # Tilt groups the Service with the Deployment it selects.
         objects=objects_of(slack_yaml, skip_kinds=('Deployment', 'Service')),
-        resource_deps=['secrets', 'trigger-bridge', 'company-agents'],
+        resource_deps=['secrets', 'trigger-bridge', 'company-agents'] + (['access-broker'] if IDENTITY else []),
         labels=['triggers'],
     )
 else:

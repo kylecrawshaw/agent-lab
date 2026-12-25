@@ -27,7 +27,7 @@ Engineering-style agents live in `agents/`; company agents in `agents/company/`.
    [security.md](security.md).
 5. Try it: `make invoke AGENT=<name> PROMPT="..."`.
 6. Optional: route to it from Slack with an alias in
-   [`triggers/slack/deploy/slack.yaml`](../triggers/slack/deploy/slack.yaml), and
+   [`triggers/slack/deploy/base/slack.yaml`](../triggers/slack/deploy/base/slack.yaml), and
    mention it in the README's agent table.
 
 ## Add a skill

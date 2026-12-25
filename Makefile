@@ -115,6 +115,7 @@ test: ## Go tests, shellcheck, the skills digest check, and kustomize renders (w
 	kubectl kustomize agents >/dev/null
 	kubectl kustomize triggers/bridge/deploy >/dev/null
 	kubectl kustomize triggers/slack/deploy >/dev/null
+	kubectl kustomize triggers/slack/deploy/identity >/dev/null
 	kubectl kustomize company >/dev/null
 	kubectl kustomize platform/observability >/dev/null
 	kubectl kustomize platform/keycloak >/dev/null

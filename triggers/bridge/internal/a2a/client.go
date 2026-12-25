@@ -54,7 +54,25 @@ type Client struct {
 	// StreamHTTP is used for streaming calls, which last as long as the run;
 	// give it no overall timeout. Nil uses http.DefaultClient.
 	StreamHTTP *http.Client
+	// Credentials, when set, is asked before every HTTP request (a send, a
+	// stream and each of its reconnects, a task read, a cancel) which
+	// identity to send, with UserID as the subject. Nil sends UserID as
+	// X-User-Id and no Authorization, as before. An error from it aborts the
+	// call before anything is sent and is returned as it is, not wrapped.
+	Credentials func(ctx context.Context, subject string) (Credentials, error)
 }
+
+// Credentials is the identity one HTTP request carries: X-User-Id and,
+// when Bearer is set, Authorization: Bearer.
+type Credentials struct {
+	UserID string
+	Bearer string
+}
+
+// ErrNoCredentials is what a Credentials hook returns, or wraps, when the
+// subject has no credentials to send (a person who is not signed in). It
+// reaches the caller unwrapped, so errors.Is tells it from a transport error.
+var ErrNoCredentials = errors.New("no credentials for this caller")
 
 // Request describes one agent invocation.
 type Request struct {
@@ -456,8 +474,8 @@ func (c *Client) call(ctx context.Context, namespace, agent, method, id string, 
 	if hitl {
 		req.Header.Set("A2A-Extensions", HITLExtensionURI)
 	}
-	if c.UserID != "" {
-		req.Header.Set("X-User-Id", c.UserID)
+	if err := c.authorize(req); err != nil {
+		return nil, err
 	}
 	hc := c.HTTP
 	if hc == nil {
@@ -486,6 +504,29 @@ func (c *Client) call(ctx context.Context, namespace, agent, method, id string, 
 		return nil, fmt.Errorf("a2a %s: empty result", agent)
 	}
 	return out.Result, nil
+}
+
+// authorize sets the identity headers of one request. Without a Credentials
+// hook it sends UserID as X-User-Id; with one it asks the hook, every time, so
+// a stream that reconnects gets a fresh token. The token is never logged.
+func (c *Client) authorize(req *http.Request) error {
+	if c.Credentials == nil {
+		if c.UserID != "" {
+			req.Header.Set("X-User-Id", c.UserID)
+		}
+		return nil
+	}
+	cred, err := c.Credentials(req.Context(), c.UserID)
+	if err != nil {
+		return err
+	}
+	if cred.UserID != "" {
+		req.Header.Set("X-User-Id", cred.UserID)
+	}
+	if cred.Bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+cred.Bearer)
+	}
+	return nil
 }
 
 func summarise(ev a2a.Event) *Result {

@@ -31,6 +31,7 @@ tagged yet, so everything below is unreleased.
   unset nothing changes. See `docs/identity.md`.
 - `company-kb` can restrict handbook pages to groups (`groups: [people-ops]` front matter) and, with `--oidc-issuer`, `--oidc-jwks-url` and `--oidc-audience`, checks the caller's bearer JWT (RS256, `iss`, `aud`, `exp`) and shows each caller only the pages their `groups` claim allows. Off by default: without the flags every caller is anonymous and sees only unrestricted pages.
 - `access-broker` (`platform/access-broker`, behind `LAB_IDENTITY`): Slack people sign in to the lab's Keycloak through a single-use link, their refresh token is kept encrypted in SQLite, and the Slack bot gets short access tokens for them from `POST /v1/token` (bearer `BROKER_BOT_TOKEN`). No token is ever logged.
+- Slack bot: `userIDMode: identity`. The A2A client asks a credentials hook before every request (including stream reconnects) and sends the person's bearer token and email; the bot gets both from the access broker (`internal/identity`) with `BROKER_BOT_TOKEN`. Enabled by the `triggers/slack/deploy/identity` overlay when `LAB_IDENTITY` is set.
 
 ### Changed
 - GitHub Actions are pinned to commit SHAs.
@@ -44,5 +45,6 @@ tagged yet, so everything below is unreleased.
   ID, and a repeated `?wait=true` webhook delivery whose first run is still
   going answers 202 `{"status":"running"}` instead of 502
   (`KAGENT_REPLAY_WAIT_EXPIRED`).
+- `triggers/slack/deploy` manifests moved to `triggers/slack/deploy/base/` so the identity overlay can build on them; `kubectl kustomize triggers/slack/deploy` renders the same objects as before. The bot takes `--config-overlay` to lay a second file over `slack.yaml`.
 
 [Unreleased]: https://github.com/kylecrawshaw/agent-lab/commits/main

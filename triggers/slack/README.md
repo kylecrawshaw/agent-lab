@@ -104,7 +104,7 @@ a tool or an MCP server: the bot lists whatever kagent reports.
   to kagent, and the buttons stay for the right person.
 - **Who else may decide.** `approvers` (Slack user IDs) and `approverGroups`
   (Slack user group IDs, `S...`; membership is read from Slack at each click,
-  with `usergroups:read`) in [`deploy/slack.yaml`](deploy/slack.yaml) add
+  with `usergroups:read`) in [`deploy/base/slack.yaml`](deploy/base/slack.yaml) add
   people who can decide any run; `requesterCanApprove: false` leaves only
   them. `agentApprovals` sets the same three for one agent, so Stripe writes
   can need Finance while `k8s_scale` needs on-call. The same rule decides who
@@ -126,7 +126,7 @@ a tool or an MCP server: the bot lists whatever kagent reports.
   caller hands to `Handler.PresentUnowned`) is posted to
   `SLACK_APPROVAL_FALLBACK_CHANNEL` and only `SLACK_APPROVAL_FALLBACK_OWNER` (a
   Slack user ID) may decide it; `approvers` do not apply. Set both in the `env` of
-  [`deploy/slack-bot.yaml`](deploy/slack-bot.yaml). With either unset such a
+  [`deploy/base/slack-bot.yaml`](deploy/base/slack-bot.yaml). With either unset such a
   pause is only logged. The trigger bridge hands its runs to the bot, see
   [Files, long answers and starting over](#files-long-answers-and-starting-over).
 - A rejection tells the agent "Rejected in Slack by <user ID>", so it can say so.
@@ -236,7 +236,7 @@ thread never sits silent:
 
 ## Configure routing
 
-[`deploy/slack.yaml`](deploy/slack.yaml) is the whole configuration. Saving it
+[`deploy/base/slack.yaml`](deploy/base/slack.yaml) is the whole configuration. Saving it
 rolls the bot.
 
 - `defaultAgent`: who gets anything nothing else claims.
@@ -248,7 +248,14 @@ rolls the bot.
 - `userIDMode`: `shared` runs every Slack conversation as one kagent user, so
   you can see them all in the kagent UI. `perSlackUser` gives each Slack user
   their own kagent user (`slack:U0123...`), which is how you would keep one
-  person's sessions away from another's.
+  person's sessions away from another's. `identity` (set by the
+  [`deploy/identity`](deploy/identity) overlay when `LAB_IDENTITY` is in
+  `.env`) asks the access broker for each person's own token before every call
+  to kagent and sends it as `Authorization: Bearer`, with their email as
+  `X-User-Id`; runs that no Slack person started keep `userID`. The overlay
+  lays [`identity.yaml`](deploy/identity/identity.yaml) over `slack.yaml` and
+  gives the bot `ACCESS_BROKER_URL` and `BROKER_BOT_TOKEN` (Secret
+  `slack-bot-broker`). The bot never stores a token; it asks the broker each time.
 - `approvers`, `requesterCanApprove`, `approvalReminderAfter`, `approvalTimeout`: who may click Approve or Reject and what happens when nobody does, see
   [Tool approvals](#tool-approvals).
 
@@ -288,7 +295,7 @@ rolls the bot.
 - **Working indicator.** In DMs and channel threads alike the bot sets the
   thread's status to "is working on it..." while the agent works, with a few
   rotating lines that name the agent (`loadingMessages` in
-  [`deploy/slack.yaml`](deploy/slack.yaml)), and clears it when the answer is
+  [`deploy/base/slack.yaml`](deploy/base/slack.yaml)), and clears it when the answer is
   posted or the call fails. The same happens after an Approve or Reject click,
   while the run resumes. If Slack refuses the call (a missing scope, an app
   made from an older manifest), the bot logs one `thread status failed` warning
