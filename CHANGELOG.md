@@ -29,6 +29,7 @@ tagged yet, so everything below is unreleased.
   token USER=alice`) prints a lab access token. `hack/secrets.sh` generates the
   Keycloak admin and access-broker keys once. Off by default: with the flag
   unset nothing changes. See `docs/identity.md`.
+- `company-kb` can restrict handbook pages to groups (`groups: [people-ops]` front matter) and, with `--oidc-issuer`, `--oidc-jwks-url` and `--oidc-audience`, checks the caller's bearer JWT (RS256, `iss`, `aud`, `exp`) and shows each caller only the pages their `groups` claim allows. Off by default: without the flags every caller is anonymous and sees only unrestricted pages.
 
 ### Changed
 - GitHub Actions are pinned to commit SHAs.
