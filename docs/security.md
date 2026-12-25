@@ -123,8 +123,42 @@ secrets out of the handbook, and give each agent the fewest tools it needs.
 
 ## Per-person identity
 
-Off by default. With `LAB_IDENTITY` set in `.env`, the lab runs Keycloak
-([identity.md](identity.md)). What that adds to the picture:
+Off by default. With `LAB_IDENTITY` set in `.env`, the lab runs Keycloak and
+the access broker ([identity.md](identity.md)).
+
+### What is checked in demo mode (`LAB_IDENTITY=demo`)
+
+- **company-kb checks the token.** With the `company/identity` component it
+  refuses a request to `/mcp` without a valid bearer token (HTTP 401): RS256
+  signature against Keycloak's keys, issuer
+  `http://localhost:8094/realms/acme`, audience `company-kb`, expiry. It shows
+  a page with `groups:` front matter only to a token whose `groups` claim
+  names one of them, and answers a read of a hidden page exactly as for a
+  missing one. It logs the token's subject and the tool, not the token.
+- **kagent passes the token on, and nothing else.** The `company-kb`
+  RemoteMCPServer has `tokenPassthrough: true`, so kagent copies the A2A
+  request's `Authorization` header onto company-kb calls. kagent itself still
+  runs in `insecure` mode: it trusts the `X-User-Id` header and does not
+  verify the token.
+
+### What is not checked yet
+
+- **kagent, the UI and the trigger bridge.** Anyone who can reach the kagent
+  API (`localhost:8083`) or UI (`localhost:8082`) can still claim any
+  `X-User-Id`, continue or approve anyone's Session, and start runs. Without
+  a person's token they cannot read that person's restricted handbook pages,
+  but every other tool works as before. The trigger bridge's webhooks are as
+  open as described above and send no token, so their runs get no handbook
+  tools.
+- **Hand-offs.** When the concierge hands a request to another agent over
+  `kagent-agents`, the child Session belongs to the shared identity
+  `admin@kagent.dev`, as before.
+- **Tokens in flight.** A person's access token (15 minutes) travels from the
+  broker to the bot to kagent to company-kb over plain HTTP inside the
+  cluster. Anyone who can read that traffic, or a compromised agent runtime,
+  can replay it until it expires.
+
+### What identity adds to the picture
 
 - **Plain HTTP.** Keycloak runs in dev mode with `sslRequired: none` and is
   reached on `localhost:8094` through a port-forward. Fine on one machine; not

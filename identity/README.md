@@ -1,0 +1,15 @@
+# identity/
+
+Kustomize roots for per-person identity (`LAB_IDENTITY`, see
+[docs/identity.md](../docs/identity.md)). Each folder renders the base at the
+same path in the repository plus that base's `identity/` component:
+
+| Folder | Base | Component |
+|---|---|---|
+| `identity/company` | `company/` | `company/identity` (company-kb checks tokens) |
+| `identity/agents/company` | `agents/company/` | `agents/company/identity` (token passthrough to company-kb) |
+
+The changes themselves live in the components, next to what they patch.
+These roots exist only because kustomize refuses an overlay that sits inside
+the folder of its own base. The Tiltfile applies them instead of the bases
+when `LAB_IDENTITY` is set; `make test` and the lint workflow render them.

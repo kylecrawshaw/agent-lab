@@ -1,0 +1,28 @@
+# The per-person identity changes to company/ (LAB_IDENTITY,
+# docs/identity.md): company-kb checks the caller's Keycloak token and shows
+# each person only the pages their groups may read.
+#
+# A kustomize Component, not an overlay: an overlay cannot sit inside the base
+# it patches. identity/company renders company/ with it, and the Tiltfile
+# applies that instead of company/ when LAB_IDENTITY is set (and rewrites
+# localhost:8094 if KEYCLOAK_PORT moves it).
+#
+# The issuer is what tokens say (the browser's address of Keycloak); the JWKS
+# URL is how the pod reaches Keycloak. They differ on purpose.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: Deployment
+      name: company-kb
+      namespace: company
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --oidc-issuer=http://localhost:8094/realms/acme
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --oidc-jwks-url=http://keycloak.keycloak.svc.cluster.local:8080/realms/acme/protocol/openid-connect/certs
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --oidc-audience=company-kb

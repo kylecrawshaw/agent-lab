@@ -7,6 +7,12 @@
 #
 # This is the same call any webhook or service can make; see triggers/ for one
 # that does it for you. RAW=1 prints the full JSON-RPC response.
+#
+# With per-person identity (LAB_IDENTITY, docs/identity.md), send a person's
+# token so MCP servers such as company-kb answer as them:
+#   INVOKE_AS=alice hack/invoke.sh people-ops "What is the salary band for a Senior Engineer?"
+#   KAGENT_BEARER="$(hack/token.sh bob)" hack/invoke.sh people-ops "..."
+# Either sends Authorization: Bearer <token> and X-User-Id: <the token's email>.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 need curl jq
@@ -18,17 +24,34 @@ prompt="$*"
 [[ -n "${prompt}" ]] || die "empty prompt"
 
 url="${KAGENT_A2A_URL:-http://localhost:${KAGENT_API_PORT}}/agents/${KAGENT_NAMESPACE}/${agent}"
+
+bearer="${KAGENT_BEARER:-}"
+if [[ -z "${bearer}" && -n "${INVOKE_AS:-}" ]]; then
+  bearer="$("$(dirname "$0")/token.sh" "${INVOKE_AS}")" || die "no token for INVOKE_AS=${INVOKE_AS}"
+fi
+user_id="${KAGENT_USER_ID:-admin@kagent.dev}"
+if [[ -n "${bearer}" ]]; then
+  # The email claim from the token's payload; the token itself never goes on
+  # a command line.
+  payload="$(cut -d. -f2 <<<"${bearer}" | tr '_-' '/+')"
+  while ((${#payload} % 4)); do payload+="="; done
+  user_id="$(base64 -d <<<"${payload}" 2>/dev/null | jq -r '.email // empty' 2>/dev/null || true)"
+  [[ -n "${user_id}" ]] || die "the token has no email claim"
+fi
+# Headers go to curl on stdin (-H @-), so a bearer is not visible in ps.
+headers="X-User-Id: ${user_id}"
+[[ -z "${bearer}" ]] || headers+=$'\n'"Authorization: Bearer ${bearer}"
 id="cli-$(date +%s)-${RANDOM}"
 body="$(jq -n --arg id "${id}" --arg text "${prompt}" '{
   jsonrpc: "2.0", id: $id, method: "SendMessage",
   params: {message: {messageId: $id, role: "ROLE_USER", parts: [{text: $text}]}}
 }')"
 
-log "POST ${url}"
-resp="$(curl -sS --fail-with-body --max-time "${INVOKE_TIMEOUT:-600}" \
+log "POST ${url}${bearer:+ as ${user_id}}"
+resp="$(printf '%s\n' "${headers}" | curl -sS --fail-with-body --max-time "${INVOKE_TIMEOUT:-600}" \
   -H 'Content-Type: application/json' \
   -H 'A2A-Version: 1.0' \
-  -H "X-User-Id: ${KAGENT_USER_ID:-admin@kagent.dev}" \
+  -H @- \
   -d "${body}" "${url}")" || die "request failed: ${resp:-no response} (is the API port-forward up? 'tilt up' runs it)"
 
 if [[ -n "${RAW:-}" ]]; then

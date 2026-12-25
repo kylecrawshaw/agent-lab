@@ -14,6 +14,10 @@ flowchart LR
     br[trigger-bridge<br/>kagent-triggers]
     sb[slack-bot<br/>Socket Mode]
     kb[company-kb<br/>handbook MCP]
+    subgraph identity ["per-person identity (LAB_IDENTITY)"]
+      kc[Keycloak<br/>realm acme :8094]
+      ab[access-broker<br/>sign-in, tokens :8093]
+    end
     reg[(registry<br/>skills images)]
     subgraph kagent ["kagent 1.1.0 (namespace kagent)"]
       ctl[kagent-controller<br/>A2A gateway :8083]
@@ -41,6 +45,9 @@ flowchart LR
   wk -- MCP --> kb
   wk -- MCP --> saas[(Stripe / Linear / GitHub<br/>hosted MCP)]
   reg -- skills by digest --> wk
+  sb -. token per person .-> ab
+  ab -. sign-in, refresh .-> kc
+  kb -. JWKS .-> kc
   wk -- model API --> llm[(OpenAI / Anthropic / ...)]
   ctl -. OTLP .-> al
   wk -. OTLP .-> al
@@ -53,3 +60,16 @@ templates, models and MCP tools are CRDs (`api.kagent.dev/v1alpha3`). Agent
 Substrate decides *where* it runs: each conversation (Session) is an actor in
 a gVisor sandbox on a worker pod, suspended to a snapshot when idle and resumed
 on the next message. kagent 1.0 installs and drives Substrate itself.
+
+**Per-person identity (optional).** With `LAB_IDENTITY` set in `.env`, two
+more services run ([identity.md](identity.md)):
+
+| Service | Namespace | Does |
+|---|---|---|
+| Keycloak | `keycloak` | the realm `acme`: people (`alice`, `bob`), their groups, and the tokens that name them |
+| access-broker | `access-broker` | the sign-in pages people open from Slack; keeps each person's refresh token encrypted and gives the Slack bot a fresh access token per request |
+
+The Slack bot sends each request to kagent with the person's token, kagent
+passes it on to company-kb (`tokenPassthrough`), and company-kb checks it
+against Keycloak's keys and shows that person only the handbook pages their
+groups may read. kagent itself does not check the token in this step.

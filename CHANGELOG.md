@@ -33,6 +33,16 @@ tagged yet, so everything below is unreleased.
 - `access-broker` (`platform/access-broker`, behind `LAB_IDENTITY`): Slack people sign in to the lab's Keycloak through a single-use link, their refresh token is kept encrypted in SQLite, and the Slack bot gets short access tokens for them from `POST /v1/token` (bearer `BROKER_BOT_TOKEN`). No token is ever logged.
 - Slack bot: `userIDMode: identity`. The A2A client asks a credentials hook before every request (including stream reconnects) and sends the person's bearer token and email; the bot gets both from the access broker (`internal/identity`) with `BROKER_BOT_TOKEN`. Enabled by the `triggers/slack/deploy/identity` overlay when `LAB_IDENTITY` is set.
 - Slack bot sign-in gate (identity mode): a person who is not signed in gets an only-you **Sign in to Acme** button; their message is held (`held.json` under `STATE_DIR`, 10 minutes, at most 5 per person) and answered once the access broker reports the sign-in on `POST /identity/events`. Approvals and answers wait for the requester's sign-in. `hack/secrets.sh` generates `SLACK_BOT_EVENTS_TOKEN` once and gives the broker and the bot the same value, so that endpoint asks for a bearer.
+- Per-person identity demo (`LAB_IDENTITY=demo`): kagent passes the caller's
+  token on to company-kb (`tokenPassthrough`, component
+  `agents/company/identity`), company-kb checks it against Keycloak (component
+  `company/identity`), and two restricted sample pages
+  (`compensation-bands.md` for `people-ops`, `budget-fy27.md` for `finance`)
+  join the handbook. `make demo-identity` (Tilt `try-identity`) shows Alice
+  and Bob getting different answers to the same question; `hack/invoke.sh`
+  sends a person's token with `INVOKE_AS=alice` or `KAGENT_BEARER`. With the
+  flag unset the two new pages are hidden from every caller and nothing else
+  changes. See `docs/identity.md`.
 
 ### Changed
 - GitHub Actions are pinned to commit SHAs.

@@ -142,6 +142,9 @@ overridable in `.env`) and runs `tilt up`. Open the Tilt UI at
 | `slack-bot` | appears only when both Slack tokens are in `.env` | |
 | `flaky-api` | crash-looping demo app (starts only when you trigger it) | |
 | `try-hello`, `try-webhook`, `try-alert`, `try-company` | one-click examples | |
+| `keycloak`, `keycloak-seed` | appear only with `LAB_IDENTITY` in `.env`: Keycloak with the people `alice` and `bob` ([per-person identity](#per-person-identity)) | <http://localhost:8094> |
+| `access-broker` | appears only with `LAB_IDENTITY`: sign-in pages for Slack and the token API the bot calls | <http://localhost:8093/healthz> |
+| `try-identity` | appears only with `LAB_IDENTITY`: Alice and Bob ask the same question | |
 
 The first `kagent` step pulls the Substrate, kagent, PostgreSQL and object
 store images and installs six Helm releases, so give it several minutes. Saving any file under `platform/kagent/`
@@ -242,6 +245,22 @@ What each piece shows:
 - **Delegation.** The concierge doesn't know any policy itself; it hands the
   question to the right department agent, and each of those runs in its own
   Substrate sandbox.
+
+### Per-person identity
+
+Optional, and off unless `LAB_IDENTITY=demo` is in `.env`. Two lab people,
+Alice (People Ops) and Bob (Finance), sign in to Keycloak, and company-kb
+answers each as themselves: the same question about salary bands gets Alice
+the restricted `compensation-bands.md` page and Bob nothing.
+
+```bash
+make demo-identity                     # Alice, Bob and no token, side by side
+INVOKE_AS=alice make ask PROMPT="What is the salary band for a Senior Engineer?"
+make token USER=bob                    # a lab access token
+```
+
+In Slack each person signs in once from an only-you button. Setup, what is
+checked and what is not yet: [docs/identity.md](docs/identity.md).
 
 ## Look inside a run
 
@@ -366,6 +385,9 @@ docs/                        index, architecture, recipes, troubleshooting, secu
 hack/                        cluster-up/down, kagent install/uninstall, invoke, port-forward, ate
 platform/kagent/             kagent CLI config (pinned versions) and chart values
 platform/observability/      Grafana stack (Loki, Tempo, Prometheus), Alloy, mcp-grafana
+platform/keycloak/           Keycloak and realm acme, for per-person identity (LAB_IDENTITY)
+platform/access-broker/      Go service: Slack sign-in pages and per-person tokens (LAB_IDENTITY)
+identity/                    kustomize roots that add the identity components to company/ and agents/company
 agents/                      example AgentTemplates and Agents (kustomize)
 agents/company/              People Ops, Finance, IT, Marketing, brand designer, concierge
 agents/connectors/           Stripe, Linear, GitHub hosted MCP servers and their agents
