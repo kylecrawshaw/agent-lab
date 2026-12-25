@@ -9,6 +9,7 @@
 #   cluster      checks the minikube node (Kubernetes 1.37, proxy ARP)
 #   kagent       kagent 1.0 + Agent Substrate, installed by the kagent CLI
 #   kagent-ui / kagent-api   port-forwards to the UI and the A2A/gRPC API
+#                (with LAB_IDENTITY, kagent-ui is oauth2-proxy: Keycloak login)
 #   lgtm         Grafana with Loki (logs), Tempo (traces) and Prometheus (metrics)
 #   alloy        collects logs, metrics and traces into lgtm
 #   kube-state-metrics / mcp-grafana   object-state metrics; Grafana's MCP server for agents
@@ -115,18 +116,22 @@ local_resource(
 # --- kagent + Agent Substrate ---------------------------------------------
 
 # Re-runs (a helm upgrade) when the kagent config, its values or .env change.
+# With LAB_IDENTITY, the install also runs oauth2-proxy, which reads its
+# Keycloak client secret from kagent/kagent-oidc (written by keycloak-seed).
 local_resource(
     'kagent',
     cmd='hack/kagent-install.sh',
     deps=['platform/kagent', 'hack/kagent-install.sh', '.env'],
-    resource_deps=['cluster'],
+    resource_deps=['cluster'] + (['keycloak-seed'] if IDENTITY else []),
     labels=['platform'],
 )
 
+# With LAB_IDENTITY the UI's port is oauth2-proxy: a Keycloak login in front
+# of the UI, and bearer tokens checked for the API (docs/identity.md).
 local_resource(
     'kagent-ui',
-    serve_cmd='hack/port-forward.sh %s kagent-ui %s:8080' % (NS, UI_PORT),
-    readiness_probe=probe(http_get=http_get_action(port=int(UI_PORT), path='/')),
+    serve_cmd=('hack/port-forward.sh %s kagent-oauth2-proxy %s:4180' if IDENTITY else 'hack/port-forward.sh %s kagent-ui %s:8080') % (NS, UI_PORT),
+    readiness_probe=probe(http_get=http_get_action(port=int(UI_PORT), path='/ping' if IDENTITY else '/')),
     resource_deps=['kagent'],
     links=[link('http://localhost:%s' % UI_PORT, 'kagent UI')],
     labels=['platform'],
@@ -284,11 +289,13 @@ k8s_resource(
 )
 
 # Slack and connector keys from .env -> Secrets. Never committed.
+# With LAB_IDENTITY, kagent waits for keycloak-seed, which needs these
+# Secrets, so they come first (secrets.sh creates the namespaces it writes to).
 local_resource(
     'secrets',
     cmd='hack/secrets.sh',
     deps=['.env', 'hack/secrets.sh'],
-    resource_deps=['kagent'],
+    resource_deps=['cluster'] if IDENTITY else ['kagent'],
     labels=['company'],
 )
 

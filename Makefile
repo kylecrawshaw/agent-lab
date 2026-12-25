@@ -83,6 +83,10 @@ secrets: ## Copy Slack and connector keys from .env into Kubernetes Secrets
 demo-identity: ## Alice and Bob ask the same question and get different answers (LAB_IDENTITY)
 	hack/demo-identity.sh
 
+.PHONY: smoke-auth
+smoke-auth: ## Check what oauth2-proxy lets through to kagent (LAB_IDENTITY; SMOKE_QUICK=1 skips the waits)
+	hack/smoke-auth.sh
+
 .PHONY: token
 token: ## Print a lab access token (LAB_IDENTITY), e.g. make token USER=alice
 	hack/token.sh "$(USER)"

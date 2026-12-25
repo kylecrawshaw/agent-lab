@@ -172,13 +172,18 @@ the access broker ([identity.md](identity.md)).
 
 ### What is not checked yet
 
-- **kagent, the UI and the trigger bridge.** Anyone who can reach the kagent
-  API (`localhost:8083`) or UI (`localhost:8082`) can still claim any
+- **kagent and the trigger bridge.** The UI on `localhost:8082` is now
+  oauth2-proxy, which asks for a Keycloak login and refuses a request whose
+  bearer token is missing, badly signed or expired
+  ([identity.md](identity.md#the-front-door-oauth2-proxy)). But kagent behind
+  it still runs `insecure`, and the controller is still reachable without the
+  proxy: Tilt's `kagent-api` port-forward on `localhost:8083`, and any pod in
+  the cluster. Anyone who reaches it that way can still claim any
   `X-User-Id`, continue or approve anyone's Session, and start runs. Without
   a person's token they cannot read that person's restricted handbook pages,
   but every other tool works as before. The trigger bridge's webhooks are as
-  open as described above and send no token, so their runs get no handbook
-  tools.
+  open as described above; their runs carry the bridge's ServiceAccount
+  token, not a person's, so they get no handbook tools.
 - **Hand-offs.** When the concierge hands a request to another agent over
   `kagent-agents`, the child Session belongs to the shared identity
   `admin@kagent.dev`, as before.

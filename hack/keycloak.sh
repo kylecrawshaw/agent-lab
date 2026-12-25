@@ -139,6 +139,16 @@ for client in $(jq -r '.clients[].clientId' "${REALM_FILE}"); do
   fi
 done
 
+# oauth2-proxy sends people back to the UI's local port after a login
+# (redirect-url in platform/kagent/values-identity.yaml, which
+# hack/kagent-install.sh rewrites to KAGENT_UI_PORT); Keycloak refuses any
+# redirect the client does not list, so check it before anyone tries.
+kagent_redirect="http://localhost:${KAGENT_UI_PORT}/oauth2/callback"
+kcadm get "clients/$(client_id kagent)" -r "${REALM}" --fields redirectUris |
+  jq -e --arg want "${kagent_redirect}" '.redirectUris // [] | index($want) != null' >/dev/null ||
+  die "client kagent in realm ${REALM} does not allow the redirect ${kagent_redirect}; the UI login would fail.
+       Check KAGENT_UI_PORT in .env and the kagent client's redirectUris in platform/keycloak/realm.json"
+
 # Client secrets: generated once, kept in the Secrets the broker and
 # oauth2-proxy read, and set on the Keycloak client on every run so that a
 # reset Keycloak picks the same ones up again.

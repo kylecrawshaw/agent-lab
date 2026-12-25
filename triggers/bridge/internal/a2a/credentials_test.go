@@ -7,6 +7,7 @@ import (
 	"iter"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -154,5 +155,47 @@ func TestNoCredentialsHookSendsUserID(t *testing.T) {
 		if h != "admin@kagent.dev|" {
 			t.Errorf("headers = %q, want X-User-Id only, no Authorization", h)
 		}
+	}
+}
+
+// A person's credentials name the proxy as their gateway, the empty subject's
+// (the ServiceAccount's) do not: each request goes where its credentials say,
+// a stream's reconnect included.
+func TestCredentialsChooseTheGateway(t *testing.T) {
+	var proxy, controller headerLog
+	a := proxy.server(t)
+	b := controller.server(t)
+	hook := func(_ context.Context, subject string) (Credentials, error) {
+		if subject == "" {
+			return Credentials{Bearer: "sa-token"}, nil
+		}
+		return Credentials{UserID: "alice@example.com", Bearer: "alice-token", GatewayURL: a.URL + "/"}, nil
+	}
+	person := &Client{GatewayURL: b.URL, UserID: "UALICE", Credentials: hook}
+	service := &Client{GatewayURL: b.URL, Credentials: hook}
+	ctx := context.Background()
+	if _, err := person.Send(ctx, Request{Namespace: "kagent", Agent: "hello", Text: "hi", Wait: true}); err != nil {
+		t.Fatal(err)
+	}
+	// The stream breaks after one event; the reconnect goes to the proxy too.
+	if res, err := person.Stream(ctx, Request{Namespace: "kagent", Agent: "hello", Text: "hi"}, nil); err != nil || res.Text != "streamed" {
+		t.Fatalf("stream = %+v, %v", res, err)
+	}
+	if _, err := service.Task(ctx, "kagent", "hello", "task-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Stream(ctx, Request{Namespace: "kagent", Agent: "hello", Text: "hi"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := proxy.all(); len(got) != 3 {
+		t.Errorf("proxy saw %q, want the person's send, stream and reconnect", got)
+	}
+	for _, h := range proxy.all() {
+		if !strings.HasSuffix(h, "|Bearer alice-token") {
+			t.Errorf("proxy got %q", h)
+		}
+	}
+	if got := controller.all(); fmt.Sprint(got) != fmt.Sprint([]string{"|Bearer sa-token", "|Bearer sa-token", "|Bearer sa-token"}) {
+		t.Errorf("controller saw %q, want the ServiceAccount's task read, stream and reconnect", got)
 	}
 }

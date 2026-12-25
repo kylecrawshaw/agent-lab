@@ -18,3 +18,45 @@ config:
       # (templates/rbac/invocation-auth.yaml).
       serviceAccount:
         authority: agent-lab
+
+# oauth2-proxy (the chart's subchart, ~10.7) in front of the kagent UI and the
+# A2A API, checking Keycloak logins and bearer tokens (docs/identity.md).
+# Service kagent-oauth2-proxy:4180; Tilt forwards it on the UI's local port.
+oauth2-proxy:
+  enabled: true
+  config:
+    # client-id, client-secret and cookie-secret of Keycloak client `kagent`,
+    # written by hack/keycloak.sh (keycloak-seed runs before kagent in Tilt).
+    existingSecret: kagent-oidc
+  # Merged over the chart's map (provider oidc, email-domain *,
+  # skip-jwt-bearer-tokens, pass-authorization-header and
+  # set-authorization-header true, scope "openid profile email groups",
+  # cookie-samesite lax, the skip-auth routes for /health and /login). The
+  # chart's OIDC_ISSUER_URL, OIDC_REDIRECT_URL and UPSTREAM_URL env stay
+  # unused because these args no longer reference them.
+  extraArgs:
+    # Tokens say iss=http://localhost:8094/realms/acme (the browser's address
+    # of Keycloak), which the pod cannot reach, so discovery is off and each
+    # endpoint is given: login on the browser's address, code redemption and
+    # signing keys on the Service name.
+    oidc-issuer-url: http://localhost:8094/realms/acme
+    skip-oidc-discovery: true
+    login-url: http://localhost:8094/realms/acme/protocol/openid-connect/auth
+    redeem-url: http://keycloak.keycloak.svc.cluster.local:8080/realms/acme/protocol/openid-connect/token
+    oidc-jwks-url: http://keycloak.keycloak.svc.cluster.local:8080/realms/acme/protocol/openid-connect/certs
+    redirect-url: http://localhost:8082/oauth2/callback
+    code-challenge-method: S256
+    # The lab serves plain http on localhost; a Secure cookie would never be
+    # sent back and the login would loop.
+    cookie-secure: false
+    # Two upstreams. The UI's nginx serves the app and proxies /api/, /a2a/
+    # and /mcp to the controller, but not /agents/{namespace}/{name}, where
+    # the controller serves the A2A JSON-RPC binding that the Slack bot and
+    # hack/invoke.sh call; nginx would answer that path with the single-page
+    # app. So /agents/ goes straight to the controller (spike S3).
+    upstream: "http://kagent-ui:8080/,http://kagent-controller:8083/agents/"
+    # A Slack run can take 15 minutes before a unary SendMessage answers; the
+    # proxy's default is 30s.
+    upstream-timeout: 1800s
+    # Server-sent events: flush every 200ms instead of buffering.
+    flush-interval: 200ms

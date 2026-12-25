@@ -45,6 +45,15 @@ tagged yet, so everything below is unreleased.
   changes. See `docs/identity.md`.
 - trigger-bridge: with `LAB_IDENTITY` set (`identity/triggers/bridge`, which adds the `triggers/bridge/deploy/identity` component), the bridge sends a projected ServiceAccount token (audience `kagent-invocation`) instead of `X-User-Id`, so kagent owns the runs it starts by that ServiceAccount. New rule-file key `tokenFile`, overridden by `KAGENT_SA_TOKEN_FILE`.
 - Slack bot (identity mode): the bot runs as the `trigger-bridge` ServiceAccount and follows and decides runs with no Slack requester (`/watch`, the approval fallback channel) with that account's token.
+- With `LAB_IDENTITY` set, the kagent install runs the chart's oauth2-proxy
+  against Keycloak (`platform/kagent/values-identity.yaml`): Tilt's
+  `kagent-ui` port-forward now asks for a Keycloak login, bearer tokens are
+  checked before they reach kagent, and `/agents/` (the A2A JSON-RPC path the
+  Slack bot and `hack/invoke.sh` use) goes to the controller as a second
+  upstream. `hack/invoke.sh` sends a person's token through the proxy.
+  `make smoke-auth` (`hack/smoke-auth.sh`) checks what the proxy lets
+  through, including paths through the proxy's own sign-in pages
+  (`/login/../agents/...`). See `docs/identity.md`.
 
 ### Changed
 - GitHub Actions are pinned to commit SHAs.
@@ -68,5 +77,6 @@ tagged yet, so everything below is unreleased.
   and no longer appear under the default user in the kagent UI.
   `hack/kagent-install.sh` now layers extra values files after `values.yaml`
   in order (OpenRouter, then identity). See `docs/security.md`.
+- Slack bot (identity mode): new setting `identity.gatewayURL`, set in the identity overlay to `http://kagent-oauth2-proxy.kagent.svc.cluster.local:4180`. A person's calls (sends, streams and their reconnects, task reads, decisions) go through oauth2-proxy; the bot's own calls as its ServiceAccount, and as the shared user, still go to the controller (`gatewayURL`).
 
 [Unreleased]: https://github.com/kylecrawshaw/agent-lab/commits/main

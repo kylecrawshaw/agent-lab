@@ -73,7 +73,7 @@ func (f *fakeTokens) Token(_ context.Context, team, user string) (identity.Token
 func TestBrokerCredentials(t *testing.T) {
 	ctx := context.Background()
 	ft := &fakeTokens{}
-	hook := brokerCredentials(ft, "T1", "admin@kagent.dev", nil)
+	hook := brokerCredentials(ft, "T1", "admin@kagent.dev", "", nil)
 
 	// The shared user (no Slack requester, hand-offs) never asks the broker.
 	for _, subject := range []string{"admin@kagent.dev", ""} {
@@ -86,7 +86,7 @@ func TestBrokerCredentials(t *testing.T) {
 		t.Errorf("broker called for the shared user: %v", ft.calls)
 	}
 	c, err := hook(ctx, "UALICE")
-	if err != nil || c.UserID != "alice@example.com" || c.Bearer != "jwt-UALICE" {
+	if err != nil || c.UserID != "alice@example.com" || c.Bearer != "jwt-UALICE" || c.GatewayURL != "" {
 		t.Errorf("person: %+v %v", c, err)
 	}
 	if len(ft.calls) != 1 || ft.calls[0] != "T1/UALICE" {

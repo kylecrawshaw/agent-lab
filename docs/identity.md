@@ -26,8 +26,11 @@ With it set, Tilt shows an `identity` group:
 | `keycloak-seed` | `hack/keycloak.sh`: users, groups, redirect URIs and client secrets | |
 | `access-broker` | sign-in pages people open from Slack, and the token API the Slack bot calls (`platform/access-broker`) | <http://localhost:8093/healthz> |
 | `try-identity` | `hack/demo-identity.sh` (manual): Alice and Bob ask the same question | |
+| `kagent-ui` (changed) | forwards oauth2-proxy instead of the UI: Keycloak login, bearer tokens checked | <http://localhost:8082> |
 
-It also changes existing resources: `company-kb` checks tokens,
+It also changes existing resources: `kagent-ui` forwards oauth2-proxy
+instead of the UI, so the UI asks for a Keycloak login (see
+[The front door](#the-front-door-oauth2-proxy)), `company-kb` checks tokens,
 `company-agents` passes the caller's token on to company-kb, `slack-bot`
 asks people to sign in (see [The demo](#the-demo-alice-and-bob)), and
 `trigger-bridge` and `kagent` switch webhook runs from the shared
@@ -67,7 +70,8 @@ holds no users and no secrets:
 - **Clients.** `slack-bot` (confidential, code flow with PKCE, redirect
   `http://localhost:8093/signin/callback`), used by the access broker when
   people sign in from Slack. `kagent` (confidential, redirect
-  `http://localhost:8082/oauth2/callback`), for oauth2-proxy in a later step.
+  `http://localhost:8082/oauth2/callback`), for oauth2-proxy in front of the
+  kagent UI and API.
   `lab-cli` (public, password grant only), for the scripts in `hack/`; it
   exists for the lab and nowhere else.
 - **Client scopes.** `groups` puts group names in a `groups` claim.
@@ -180,12 +184,15 @@ Kubernetes Event runs from the trigger bridge, and the kagent UI. The Tilt
 eight agents that bind company-kb all run on the `kagent-default` harness,
 the only one that supports token passthrough.
 
-**What is not checked yet.** In this step kagent still runs in its `insecure`
-mode: it believes whatever `X-User-Id` a caller sends and does not look at the
-token. Only company-kb checks it. Anyone who can reach the kagent API can
-still act as anyone in kagent itself (Sessions, approvals, the UI); what they
-cannot do without a person's token is read that person's restricted handbook
-pages. Locking kagent's front door is the next step. See
+**What is not checked yet.** In demo mode kagent still runs in its
+`insecure` mode: it believes whatever `X-User-Id` a caller sends and does not
+look at the token. company-kb checks the token, and oauth2-proxy checks it
+for traffic that goes through it ([The front door](#the-front-door-oauth2-proxy)),
+but the controller itself is still reachable without it (Tilt's `kagent-api`
+port-forward on `localhost:8083`, and any pod in the cluster). Anyone who can
+reach it can still act as anyone in kagent itself (Sessions, approvals); what
+they cannot do without a person's token is read that person's restricted
+handbook pages. `LAB_IDENTITY=locked` closes that. See
 [security.md](security.md#per-person-identity).
 
 **Where the configuration lives.** The changes are two kustomize components,
@@ -194,6 +201,78 @@ next to what they change: `company/identity` (company-kb's token check) and
 [`identity/`](../identity/README.md) render each base with its component, and
 the Tiltfile applies those roots instead of `company/` and `agents/company`
 when `LAB_IDENTITY` is set.
+
+## The front door: oauth2-proxy
+
+With `LAB_IDENTITY` set, the kagent install also runs the oauth2-proxy that
+the kagent chart bundles (`platform/kagent/values-identity.yaml`), as Service
+`kagent-oauth2-proxy` on port 4180 in namespace `kagent`. It uses the realm's
+`kagent` client, whose secret and cookie key `hack/keycloak.sh` writes to
+Secret `kagent/kagent-oidc`; that is why the `kagent` resource waits for
+`keycloak-seed` in this mode. Tilt's `kagent-ui` resource forwards the proxy,
+not the UI, on the same local port.
+
+**The UI.** Open <http://localhost:8082>: you are sent to Keycloak, sign in
+as `alice` or `bob` with `LAB_USER_PASSWORD`, and come back to the UI, which
+shows who you are (it asks the proxy's `/oauth2/userinfo`). Cookies are not
+marked Secure (`cookie-secure: false`) because the lab serves plain http on
+localhost. In demo mode kagent still picks the user from `X-User-Id`, not from
+your login, so the Sessions the UI lists are not yet filtered to you; with
+`LAB_IDENTITY=locked` they are (your token's `email`).
+
+**The API.** A request with `Authorization: Bearer <a Keycloak access token>`
+skips the login: the proxy checks the token's signature against Keycloak's
+keys, its issuer `http://localhost:8094/realms/acme`, its audience `kagent`
+(the realm's `agents-audience` scope adds it to every token) and its expiry,
+and passes the same `Authorization` header on. A request with no token, a bad
+signature or an expired token is refused (401, or a redirect to the login for
+a browser). The Slack bot and `hack/invoke.sh` with `INVOKE_AS` send their
+requests here.
+
+**Why two upstreams.** The proxy's usual upstream is the UI's nginx, which
+serves the app and passes `/api/`, `/a2a/` and `/mcp` to the controller. It
+does not pass `/agents/{namespace}/{name}`, where the controller serves the
+A2A JSON-RPC calls the bot and `hack/invoke.sh` make: nginx would answer them
+with the app's `index.html`. So the proxy has a second upstream,
+`http://kagent-controller:8083/agents/`, for that path, and everything else
+goes to the UI.
+
+**Settings that differ from the chart's.** Discovery is off
+(`skip-oidc-discovery`), because the issuer in the tokens is the browser's
+address of Keycloak, which the proxy's pod cannot reach; the login URL is
+given on `localhost:8094` and the token and keys URLs on the Service name.
+`upstream-timeout` is 30 minutes instead of 30 seconds, so a run that answers
+after 15 minutes still gets through, and `flush-interval` is 200ms, so
+streamed events are not held back. `KEYCLOAK_PORT` and `KAGENT_UI_PORT` in
+`.env` are applied to the issuer, login and callback URLs by
+`hack/kagent-install.sh`, and `hack/keycloak.sh` stops if the `kagent` client
+does not allow the callback on your UI port.
+
+**Check it.**
+
+```bash
+make smoke-auth                 # SMOKE_QUICK=1 skips the two waits
+```
+
+`hack/smoke-auth.sh` sends requests through the proxy and prints one line per
+case: Alice's token gets a task from `hello`; no token, Alice's claims signed
+by a throwaway key, and (only with short-lived tokens, after
+`hack/keycloak.sh --access-ttl 120`) an expired token are refused;
+company-kb's log shows Alice's `sub` on the tool calls of her People Ops
+question, so the header arrived unchanged; a streamed answer's first event
+arrives within 2 seconds; and a stream stays open through a 65-second tool
+call. The last case uses a small Agent the script applies, `handoff-probe`,
+which runs a shell command with the runtime's built-in `bash` tool.
+
+**Not tried yet.** That oauth2-proxy routes `/agents/` to the second upstream
+given as a comma-separated `upstream`, verifies Keycloak tokens with discovery
+off, and streams without buffering was read in its documentation and the
+chart, not yet run on the lab (spike S3; `make smoke-auth` is that check). If
+the second upstream cannot carry the A2A path, the fallback is for the Slack
+bot and `hack/invoke.sh` to call the controller directly
+(`http://kagent-controller.kagent.svc.cluster.local:8083`, as on main) and
+for the network policy to admit only the bot and trigger-bridge pods; the
+proxy then guards the UI and `/mcp` only.
 
 ## One issuer for the browser and the cluster
 
