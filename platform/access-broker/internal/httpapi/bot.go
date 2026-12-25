@@ -26,6 +26,7 @@ func (s *Server) botRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/connect-links", s.botAuth(s.connectLink))
 	mux.Handle("GET /v1/users/{team}/{user}/connections", s.botAuth(s.connections))
 	mux.Handle("DELETE /v1/users/{team}/{user}/connections/{vendor}", s.botAuth(s.disconnect))
+	mux.Handle("POST /v1/users/{team}/{user}/missing/claim", s.botAuth(s.claimMissing))
 }
 
 // botAuth admits only requests carrying BROKER_BOT_TOKEN as a bearer. Both
@@ -168,6 +169,9 @@ func (s *Server) signout(w http.ResponseWriter, r *http.Request) {
 		u, err := s.store.UserBySlack(r.Context(), req.SlackTeam, req.SlackUser)
 		if err == nil {
 			err = s.vault.Forget(r.Context(), u.Subject)
+			for _, name := range s.vendors.Names() {
+				s.sessions.Drop(u.Subject, name)
+			}
 		}
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			s.log.Error("remove vendor connections at sign-out", "slackUser", req.SlackUser, "error", err)
@@ -311,6 +315,7 @@ func (s *Server) disconnect(w http.ResponseWriter, r *http.Request) {
 	u, err := s.store.UserBySlack(r.Context(), r.PathValue("team"), r.PathValue("user"))
 	if err == nil {
 		err = s.vault.Disconnect(r.Context(), u.Subject, v.Name())
+		s.sessions.Drop(u.Subject, v.Name())
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.log.Error("disconnect", "vendor", v.Name(), "slackUser", r.PathValue("user"), "error", err)
@@ -318,4 +323,49 @@ func (s *Server) disconnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type claimRequest struct {
+	Since time.Time `json:"since"`
+}
+
+type claimResponse struct {
+	Vendors []string `json:"vendors"`
+}
+
+// claimMissing is POST /v1/users/{team}/{user}/missing/claim: the vendors
+// the person's tool calls needed but did not have since a time (the start
+// of the bot's turn), each returned once; claimed rows are not returned
+// again.
+func (s *Server) claimMissing(w http.ResponseWriter, r *http.Request) {
+	var req claimRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Since.IsZero() {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "bad_request"})
+		return
+	}
+	out := claimResponse{Vendors: []string{}}
+	u, err := s.store.UserBySlack(r.Context(), r.PathValue("team"), r.PathValue("user"))
+	switch {
+	case errors.Is(err, store.ErrNotFound) || s.missing == nil:
+		writeJSON(w, http.StatusOK, out)
+		return
+	case err != nil:
+		s.log.Error("read person", "error", err)
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "internal"})
+		return
+	}
+	vs, err := s.missing.ClaimMissing(r.Context(), u.Subject, req.Since)
+	if err != nil {
+		s.log.Error("claim missing vendors", "slackUser", u.SlackUser, "error", err)
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "internal"})
+		return
+	}
+	out.Vendors = append(out.Vendors, vs...)
+	if len(vs) > 0 {
+		s.log.Info("missing vendors claimed", "slackUser", u.SlackUser, "vendors", vs)
+	}
+	writeJSON(w, http.StatusOK, out)
 }

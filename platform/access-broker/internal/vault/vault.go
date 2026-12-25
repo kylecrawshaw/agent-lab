@@ -173,19 +173,38 @@ func (v *Vault) Save(ctx context.Context, subject, vendor string, t Tokens) erro
 	return v.Store.PutVendorTokens(ctx, row)
 }
 
+// Version names the stored row a token was read from (its sealed access
+// token, whose random nonce makes every write unique). It is opaque to
+// callers, who hand it back to Invalidate.
+type Version []byte
+
+// issued is an access token and the row version it came from.
+type issued struct {
+	tok secret.Secret
+	ver Version
+}
+
 // Token returns a valid access token for a person's vendor connection,
 // refreshing it first when it has MinTTL or less left. One refresh per
 // (subject, vendor) runs at a time; concurrent callers share its answer.
 func (v *Vault) Token(ctx context.Context, subject, vendor string) (secret.Secret, error) {
+	tok, _, err := v.TokenVersion(ctx, subject, vendor)
+	return tok, err
+}
+
+// TokenVersion is Token that also returns the version of the row the token
+// came from, for Invalidate.
+func (v *Vault) TokenVersion(ctx context.Context, subject, vendor string) (secret.Secret, Version, error) {
 	row, err := v.Store.GetVendorTokens(ctx, subject, vendor)
 	if errors.Is(err, store.ErrNotFound) {
-		return secret.Secret{}, ErrNotConnected
+		return secret.Secret{}, nil, ErrNotConnected
 	}
 	if err != nil {
-		return secret.Secret{}, err
+		return secret.Secret{}, nil, err
 	}
 	if v.fresh(row) {
-		return v.open(row)
+		tok, err := v.open(row)
+		return tok, row.AccessEnc, err
 	}
 	res, err, _ := v.flight.Do(subject+"\x00"+vendor, func() (any, error) {
 		// The refresh outlives a caller who gives up, so a rotated refresh
@@ -195,9 +214,10 @@ func (v *Vault) Token(ctx context.Context, subject, vendor string) (secret.Secre
 		return v.refresh(rctx, subject, vendor)
 	})
 	if err != nil {
-		return secret.Secret{}, err
+		return secret.Secret{}, nil, err
 	}
-	return res.(secret.Secret), nil
+	is := res.(issued)
+	return is.tok, is.ver, nil
 }
 
 func (v *Vault) fresh(row store.VendorTokens) bool {
@@ -215,48 +235,57 @@ func (v *Vault) open(row store.VendorTokens) (secret.Secret, error) {
 	return tok, nil
 }
 
-func (v *Vault) refresh(ctx context.Context, subject, vendorName string) (secret.Secret, error) {
+// openIssued opens a fresh row's access token, with its version.
+func (v *Vault) openIssued(row store.VendorTokens) (issued, error) {
+	tok, err := v.open(row)
+	if err != nil {
+		return issued{}, err
+	}
+	return issued{tok, row.AccessEnc}, nil
+}
+
+func (v *Vault) refresh(ctx context.Context, subject, vendorName string) (issued, error) {
 	row, err := v.Store.GetVendorTokens(ctx, subject, vendorName)
 	if errors.Is(err, store.ErrNotFound) {
-		return secret.Secret{}, ErrNotConnected
+		return issued{}, ErrNotConnected
 	}
 	if err != nil {
-		return secret.Secret{}, err
+		return issued{}, err
 	}
 	if v.fresh(row) {
-		return v.open(row) // another refresh just finished
+		return v.openIssued(row) // another refresh just finished
 	}
 	if row.RefreshEnc == nil {
 		// Expired with nothing to refresh it with. The vendor has not
 		// refused anything, so the row stays; connecting again replaces it.
-		return secret.Secret{}, ErrNotConnected
+		return issued{}, ErrNotConnected
 	}
 	vendor, ok := v.Vendors.Get(vendorName)
 	if !ok {
-		return secret.Secret{}, fmt.Errorf("vault: unknown vendor %q", vendorName)
+		return issued{}, fmt.Errorf("vault: unknown vendor %q", vendorName)
 	}
 	rt, err := v.Box.Open(row.RefreshEnc, RefreshAAD(subject, vendorName))
 	if err != nil {
 		v.log().Warn("stored vendor refresh token does not decrypt", "subject", subject, "vendor", vendorName)
-		return secret.Secret{}, ErrNotConnected
+		return issued{}, ErrNotConnected
 	}
 	cfg, err := vendor.OAuth(ctx)
 	if err != nil {
-		return secret.Secret{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return issued{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	tok, err := cfg.TokenSource(v.httpCtx(ctx), &oauth2.Token{RefreshToken: rt.Reveal()}).Token()
 	if err != nil {
 		err = oauthError(err)
 		if errors.Is(err, errInvalidGrant) {
 			v.remove(ctx, subject, vendorName, store.ActionDisconnect, "vendor refused the refresh token (invalid_grant)")
-			return secret.Secret{}, ErrNotConnected
+			return issued{}, ErrNotConnected
 		}
 		if errors.Is(err, errInvalidClient) && v.invalidClient(ctx, vendor, cfg.ClientID, subject) {
 			v.remove(ctx, subject, vendorName, store.ActionDisconnect, "vendor no longer knows the broker's client (invalid_client)")
-			return secret.Secret{}, ErrNotConnected
+			return issued{}, ErrNotConnected
 		}
 		v.log().Warn("vendor token refresh failed", "subject", subject, "vendor", vendorName, "error", err)
-		return secret.Secret{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return issued{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	t := fromOAuth(tok, row.Scopes)
 	if t.Refresh.IsZero() {
@@ -270,23 +299,23 @@ func (v *Vault) refresh(ctx context.Context, subject, vendorName string) (secret
 	// or new connection made meanwhile wins over this refresh.
 	saved, err := v.Store.UpdateVendorTokens(ctx, row, read)
 	if err != nil {
-		return secret.Secret{}, err
+		return issued{}, err
 	}
 	if !saved {
 		v.log().Info("vendor token refresh lost to a change of the connection", "subject", subject, "vendor", vendorName)
 		now, err := v.Store.GetVendorTokens(ctx, subject, vendorName)
 		switch {
 		case errors.Is(err, store.ErrNotFound):
-			return secret.Secret{}, ErrNotConnected
+			return issued{}, ErrNotConnected
 		case err != nil:
-			return secret.Secret{}, err
+			return issued{}, err
 		case v.fresh(now):
-			return v.open(now)
+			return v.openIssued(now)
 		}
-		return secret.Secret{}, ErrUnavailable
+		return issued{}, ErrUnavailable
 	}
 	v.log().Debug("vendor token refreshed", "subject", subject, "vendor", vendorName, "expiresAt", t.Expiry)
-	return t.Access, nil
+	return issued{t.Access, row.AccessEnc}, nil
 }
 
 // invalidClient records an invalid_client answer for clientID on subject's
@@ -353,9 +382,27 @@ func (v *Vault) remove(ctx context.Context, subject, vendor, action, why string)
 	v.log().Info("vendor tokens removed", "subject", subject, "vendor", vendor, "reason", why)
 }
 
-// Invalidate deletes a connection the vendor refused with HTTP 401.
-func (v *Vault) Invalidate(ctx context.Context, subject, vendor string) {
-	v.remove(ctx, subject, vendor, store.ActionVendor401, "vendor answered 401")
+// Invalidate deletes a connection the vendor refused with HTTP 401, but
+// only while it is still the row version used, the one TokenVersion handed
+// out with the refused token: a late 401 for an older token leaves a
+// connection made or refreshed since in place.
+func (v *Vault) Invalidate(ctx context.Context, subject, vendor string, used Version) {
+	if len(used) == 0 {
+		v.log().Warn("vendor 401 without the token's version; connection kept", "subject", subject, "vendor", vendor)
+		return
+	}
+	gone, err := v.Store.DeleteVendorTokensIf(ctx, subject, vendor, used)
+	if err != nil {
+		v.log().Error("delete vendor tokens", "subject", subject, "vendor", vendor, "error", err)
+		return
+	}
+	if !gone {
+		v.log().Info("vendor 401 for a token replaced since; connection kept", "subject", subject, "vendor", vendor)
+		return
+	}
+	v.flight.Forget(subject + "\x00" + vendor)
+	v.audit(ctx, store.AuditEntry{Subject: subject, Action: store.ActionVendor401, Vendor: vendor, Detail: "vendor answered 401"})
+	v.log().Info("vendor tokens removed", "subject", subject, "vendor", vendor, "reason", "vendor answered 401")
 }
 
 // Disconnect revokes a connection at the vendor when it supports that (best

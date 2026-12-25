@@ -189,6 +189,9 @@ type VendorStore interface {
 	// DeleteVendorTokens removes one connection; deleting a connection
 	// that does not exist is not an error. It reports whether a row went.
 	DeleteVendorTokens(ctx context.Context, subject, vendor string) (bool, error)
+	// DeleteVendorTokensIf removes one connection only while its
+	// access_token_enc still equals accessEnc, and reports whether it did.
+	DeleteVendorTokensIf(ctx context.Context, subject, vendor string, accessEnc []byte) (bool, error)
 	// DeleteAllVendorTokens removes every connection of a person.
 	DeleteAllVendorTokens(ctx context.Context, subject string) (int64, error)
 	// ListConnections returns a person's connections, by vendor name.
@@ -203,4 +206,30 @@ type VendorStore interface {
 	// DeleteOAuthClient removes a vendor's client if it is still clientID,
 	// and reports whether a row went.
 	DeleteOAuthClient(ctx context.Context, vendor, clientID string) (bool, error)
+}
+
+// Catalog is a vendor's tool list as the MCP gateway publishes it: the JSON
+// array of tools from the vendor's tools/list, and when it was fetched.
+type Catalog struct {
+	Vendor    string
+	ToolsJSON []byte
+	FetchedAt time.Time
+}
+
+// GatewayStore is what the MCP gateway (step 3) records: vendors a person's
+// tool calls needed but did not have, and the vendors' tool catalogs.
+type GatewayStore interface {
+	// RecordMissing notes that a person's tool call needed a vendor they
+	// have not connected.
+	RecordMissing(ctx context.Context, subject, vendor string) error
+	// ClaimMissing returns the vendors recorded as missing for a person
+	// since a time and not yet claimed, and marks them claimed, in one
+	// statement, so two claims never return the same row.
+	ClaimMissing(ctx context.Context, subject string, since time.Time) ([]string, error)
+	// PurgeMissing deletes claimed rows seen before the given time, and
+	// unclaimed rows seen a week before it.
+	PurgeMissing(ctx context.Context, before time.Time) (int64, error)
+
+	GetCatalog(ctx context.Context, vendor string) (Catalog, error)
+	PutCatalog(ctx context.Context, c Catalog) error
 }

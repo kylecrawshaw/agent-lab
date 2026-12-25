@@ -1,0 +1,722 @@
+{
+  "source": "hand-written from Linear's published MCP tool list; replace with a capture (access-broker catalog refresh linear --as <subject> --print)",
+  "tools": [
+    {
+      "name": "get_document",
+      "title": "Get Document",
+      "description": "Retrieve a Linear document by ID or slug",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The document ID or slug"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "Get Document"
+      }
+    },
+    {
+      "name": "list_documents",
+      "title": "List Documents",
+      "description": "List documents in the user's Linear workspace",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "number",
+            "description": "The number of results to return (max 250)",
+            "default": 50
+          },
+          "before": {
+            "type": "string",
+            "description": "Next page cursor"
+          },
+          "after": {
+            "type": "string",
+            "description": "Next page cursor"
+          },
+          "orderBy": {
+            "type": "string",
+            "enum": [
+              "createdAt",
+              "updatedAt"
+            ],
+            "default": "updatedAt",
+            "description": "Sort order"
+          },
+          "query": {
+            "type": "string",
+            "description": "An optional search query"
+          },
+          "projectId": {
+            "type": "string",
+            "description": "Filter by project ID"
+          },
+          "initiativeId": {
+            "type": "string",
+            "description": "Filter by initiative ID"
+          },
+          "creatorId": {
+            "type": "string",
+            "description": "Filter by creator ID"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "Return only documents created on or after this ISO-8601 date-time or duration (e.g. -P1D)"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "Return only documents updated on or after this ISO-8601 date-time or duration (e.g. -P1D)"
+          },
+          "includeArchived": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether to include archived items"
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "List Documents"
+      }
+    },
+    {
+      "name": "get_issue",
+      "title": "Get Issue",
+      "description": "Retrieve detailed information about an issue by ID, including attachments and git branch name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The issue ID or identifier, e.g. ENG-123"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "Get Issue"
+      }
+    },
+    {
+      "name": "list_issues",
+      "title": "List Issues",
+      "description": "List issues in the user's Linear workspace. Use \"me\" as the assignee to list the user's own issues.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "number",
+            "description": "The number of results to return (max 250)",
+            "default": 50
+          },
+          "before": {
+            "type": "string",
+            "description": "Next page cursor"
+          },
+          "after": {
+            "type": "string",
+            "description": "Next page cursor"
+          },
+          "orderBy": {
+            "type": "string",
+            "enum": [
+              "createdAt",
+              "updatedAt"
+            ],
+            "default": "updatedAt",
+            "description": "Sort order"
+          },
+          "query": {
+            "type": "string",
+            "description": "An optional search query for the issue title and description"
+          },
+          "team": {
+            "type": "string",
+            "description": "The team name or ID"
+          },
+          "state": {
+            "type": "string",
+            "description": "The state name or ID"
+          },
+          "cycle": {
+            "type": "string",
+            "description": "The cycle name or ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "The label name or ID"
+          },
+          "assignee": {
+            "type": "string",
+            "description": "The user ID, name or email, or \"me\""
+          },
+          "delegate": {
+            "type": "string",
+            "description": "The agent name or ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "The project name or ID"
+          },
+          "parentId": {
+            "type": "string",
+            "description": "The parent issue ID"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "Return only issues created on or after this ISO-8601 date-time or duration (e.g. -P1D)"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "Return only issues updated on or after this ISO-8601 date-time or duration (e.g. -P1D)"
+          },
+          "includeArchived": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether to include archived items"
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "List Issues"
+      }
+    },
+    {
+      "name": "list_issue_statuses",
+      "title": "List Issue Statuses",
+      "description": "List available issue statuses in a Linear team",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "type": "string",
+            "description": "The team name or ID"
+          }
+        },
+        "required": [
+          "team"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "List Issue Statuses"
+      }
+    },
+    {
+      "name": "get_issue_status",
+      "title": "Get Issue Status",
+      "description": "Retrieve detailed information about an issue status in Linear by name or ID",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The status ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "The status name"
+          },
+          "team": {
+            "type": "string",
+            "description": "The team name or ID"
+          }
+        },
+        "required": [
+          "team"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "Get Issue Status"
+      }
+    },
+    {
+      "name": "list_issue_labels",
+      "title": "List Issue Labels",
+      "description": "List available issue labels in a Linear workspace or team",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "number",
+            "description": "The number of results to return (max 250)",
+            "default": 50
+          },
+          "before": {
+            "type": "string",
+            "description": "Next page cursor"
+          },
+          "after": {
+            "type": "string",
+            "description": "Next page cursor"
+          },
+          "orderBy": {
+            "type": "string",
+            "enum": [
+              "createdAt",
+              "updatedAt"
+            ],
+            "default": "updatedAt",
+            "description": "Sort order"
+          },
+          "name": {
+            "type": "string",
+            "description": "Filter by label name"
+          },
+          "team": {
+            "type": "string",
+            "description": "The team name or ID"
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "List Issue Labels"
+      }
+    },
+    {
+      "name": "list_comments",
+      "title": "List Comments",
+      "description": "List comments for a specific Linear issue",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issueId": {
+            "type": "string",
+            "description": "The issue ID"
+          }
+        },
+        "required": [
+          "issueId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "List Comments"
+      }
+    },
+    {
+      "name": "list_projects",
+      "title": "List Projects",
+      "description": "List projects in the user's Linear workspace",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "number",
+            "description": "The number of results to return (max 250)",
+            "default": 50
+          },
+          "before": {
+            "type": "string",
+            "description": "Next page cursor"
+          },
+          "after": {
+            "type": "string",
+            "description": "Next page cursor"
+          },
+          "orderBy": {
+            "type": "string",
+            "enum": [
+              "createdAt",
+              "updatedAt"
+            ],
+            "default": "updatedAt",
+            "description": "Sort order"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search for projects by name"
+          },
+          "state": {
+            "type": "string",
+            "description": "The state name or ID"
+          },
+          "initiative": {
+            "type": "string",
+            "description": "The initiative name or ID"
+          },
+          "team": {
+            "type": "string",
+            "description": "The team name or ID"
+          },
+          "member": {
+            "type": "string",
+            "description": "The user ID, name or email, or \"me\""
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "Return only projects created on or after this ISO-8601 date-time or duration (e.g. -P1D)"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "Return only projects updated on or after this ISO-8601 date-time or duration (e.g. -P1D)"
+          },
+          "includeArchived": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether to include archived projects"
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "List Projects"
+      }
+    },
+    {
+      "name": "get_project",
+      "title": "Get Project",
+      "description": "Retrieve details of a specific project in Linear",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "The ID or name of the project to retrieve"
+          },
+          "includeMembers": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include project members"
+          },
+          "includeMilestones": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include project milestones"
+          },
+          "includeResources": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include resources (documents, links, attachments)"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "Get Project"
+      }
+    },
+    {
+      "name": "list_project_labels",
+      "title": "List Project Labels",
+      "description": "List available project labels in the Linear workspace",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "number",
+            "description": "The number of results to return (max 250)",
+            "default": 50
+          },
+          "before": {
+            "type": "string",
+            "description": "Next page cursor"
+          },
+          "after": {
+            "type": "string",
+            "description": "Next page cursor"
+          },
+          "orderBy": {
+            "type": "string",
+            "enum": [
+              "createdAt",
+              "updatedAt"
+            ],
+            "default": "updatedAt",
+            "description": "Sort order"
+          },
+          "name": {
+            "type": "string",
+            "description": "Filter by label name"
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "List Project Labels"
+      }
+    },
+    {
+      "name": "list_cycles",
+      "title": "List Cycles",
+      "description": "Retrieve cycles for a specific Linear team",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "teamId": {
+            "type": "string",
+            "description": "The team ID"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "current",
+              "previous",
+              "next"
+            ],
+            "description": "Retrieve the current, previous or next cycle; all cycles when omitted"
+          }
+        },
+        "required": [
+          "teamId"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "List Cycles"
+      }
+    },
+    {
+      "name": "list_teams",
+      "title": "List Teams",
+      "description": "List teams in the user's Linear workspace",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "number",
+            "description": "The number of results to return (max 250)",
+            "default": 50
+          },
+          "before": {
+            "type": "string",
+            "description": "Next page cursor"
+          },
+          "after": {
+            "type": "string",
+            "description": "Next page cursor"
+          },
+          "orderBy": {
+            "type": "string",
+            "enum": [
+              "createdAt",
+              "updatedAt"
+            ],
+            "default": "updatedAt",
+            "description": "Sort order"
+          },
+          "query": {
+            "type": "string",
+            "description": "An optional search query"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "Return only teams created on or after this ISO-8601 date-time or duration (e.g. -P1D)"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "Return only teams updated on or after this ISO-8601 date-time or duration (e.g. -P1D)"
+          },
+          "includeArchived": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether to include archived teams"
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "List Teams"
+      }
+    },
+    {
+      "name": "get_team",
+      "title": "Get Team",
+      "description": "Retrieve details of a specific Linear team",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "The UUID, key or name of the team to retrieve"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "Get Team"
+      }
+    },
+    {
+      "name": "list_users",
+      "title": "List Users",
+      "description": "Retrieve users in the Linear workspace",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "An optional search query"
+          },
+          "team": {
+            "type": "string",
+            "description": "The team name or ID"
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "List Users"
+      }
+    },
+    {
+      "name": "get_user",
+      "title": "Get User",
+      "description": "Retrieve details of a specific Linear user",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "The UUID, name or email of the user to retrieve, or \"me\""
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "Get User"
+      }
+    },
+    {
+      "name": "search_documentation",
+      "title": "Search Documentation",
+      "description": "Search Linear's documentation to learn about features and usage",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "The search query"
+          },
+          "page": {
+            "type": "number",
+            "default": 0,
+            "description": "The page number"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "title": "Search Documentation"
+      }
+    }
+  ]
+}

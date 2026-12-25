@@ -1,0 +1,6 @@
+{
+  "protocolVersion": "2025-06-18",
+  "capabilities": {"tools": {"listChanged": true}, "logging": {}},
+  "serverInfo": {"name": "Linear MCP", "version": "1.0.0"},
+  "instructions": "Use the Linear tools to read issues, projects, teams and documents."
+}

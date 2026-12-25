@@ -1,20 +1,27 @@
 // access-broker signs Slack people in to the company identity provider and
 // hands the Slack bot short access tokens for them. From step 3 it also keeps
-// each person's own vendor connections (Linear).
+// each person's own vendor connections (Linear) and serves an MCP gateway
+// that calls the vendor as the person whose JWT the agent passes through.
 //
 // It keeps refresh tokens and vendor tokens encrypted in SQLite and never
 // logs a token. Routes: the bot-facing /v1 API (bearer BROKER_BOT_TOKEN), the
-// browser sign-in pages under /signin, the connect pages under /connect, and
+// browser sign-in pages under /signin, the connect pages under /connect, the
+// agent-facing MCP gateway at /mcp/{vendor} (the person's company JWT), and
 // /healthz. See docs/identity.md.
 //
 // Subcommands, for kubectl exec (the image has no shell):
 //
 //	access-broker inspect connections   who has connected which vendor (no tokens)
+//	access-broker catalog refresh <vendor> --as <subject> [--print]
+//	                                    list the vendor's tools as that person and store
+//	                                    them as the gateway's catalog; --print writes them
+//	                                    in the shape of the embedded seed catalog.json
 package main
 
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -31,6 +38,7 @@ import (
 
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/httpapi"
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/idp"
+	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/mcpgw"
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/notify"
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/secret"
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/secretbox"
@@ -167,6 +175,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	if len(args) > 0 && args[0] == "inspect" {
 		return inspect(ctx, args[1:], getenv, out)
 	}
+	if len(args) > 0 && args[0] == "catalog" {
+		return catalog(ctx, args[1:], getenv, out)
+	}
 	cfg, err := loadConfig(args, getenv)
 	if err != nil {
 		return err
@@ -198,6 +209,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	if cfg.EventsURL != "" {
 		notifier = &notify.HTTP{URL: cfg.EventsURL, Token: cfg.EventsToken}
 	}
+	gw := newGateway(db, provider, vlt, log)
+	defer gw.Upstreams.Close()
 	api, err := httpapi.New(httpapi.Config{
 		Store:     db,
 		Tokens:    &tokens.Service{Store: db, IdP: provider, Box: box, Log: log},
@@ -210,6 +223,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 		Log:       log,
 		Vault:     vlt,
 		Vendors:   vlt.Vendors,
+		Missing:   db,
+		Sessions:  gw.Upstreams,
 	})
 	if err != nil {
 		return err
@@ -221,7 +236,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second}
+	srv := &http.Server{Handler: api.Handler(gw.Routes), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
+		// Past the gateway's 2-minute upstream timeout, so a slow vendor ends as a
+		// tool error rather than a cut connection.
+		WriteTimeout: 150 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -237,18 +255,26 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	return nil
 }
 
-// purge deletes link states that expired more than a day ago, at start and
-// hourly.
-func purge(ctx context.Context, db store.Store, log *slog.Logger) {
+// purge deletes link states that expired more than a day ago and claimed
+// missing-vendor rows older than a day, at start and hourly.
+func purge(ctx context.Context, db *store.SQLite, log *slog.Logger) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
-		if n, err := db.PurgeStates(ctx, time.Now().Add(-24*time.Hour)); err != nil {
+		dayAgo := time.Now().Add(-24 * time.Hour)
+		if n, err := db.PurgeStates(ctx, dayAgo); err != nil {
 			if ctx.Err() == nil {
 				log.Warn("purge states", "error", err)
 			}
 		} else if n > 0 {
 			log.Info("purged old link states", "count", n)
+		}
+		if n, err := db.PurgeMissing(ctx, dayAgo); err != nil {
+			if ctx.Err() == nil {
+				log.Warn("purge missing", "error", err)
+			}
+		} else if n > 0 {
+			log.Info("purged old missing-vendor rows", "count", n)
 		}
 		select {
 		case <-ctx.Done():
@@ -311,4 +337,76 @@ func inspect(ctx context.Context, args []string, getenv func(string) string, out
 		fmt.Fprintln(tw, "(no connections)")
 	}
 	return tw.Flush()
+}
+
+// newGateway builds the MCP gateway: the JWT check is the provider's (same
+// issuer, audience TOKEN_AUDIENCE and expiry checks as the token API), the
+// catalogs start from the embedded seeds.
+func newGateway(db *store.SQLite, provider *idp.Provider, vlt *vault.Vault, log *slog.Logger) *mcpgw.Gateway {
+	cats := &mcpgw.Catalogs{Store: db, Seeds: map[string][]byte{linear.Name: linear.Catalog}, Log: log}
+	ups := &mcpgw.Upstreams{Tokens: vlt, Vendors: vlt.Vendors, OnOpen: cats.OnOpen, Log: log}
+	return &mcpgw.Gateway{Verifier: provider, Vault: vlt, Catalogs: cats, Upstreams: ups, Missing: db, Vendors: vlt.Vendors, Log: log}
+}
+
+// catalog refreshes a vendor's catalog as one person:
+//
+//	access-broker catalog refresh linear --as <subject> [--print]
+func catalog(ctx context.Context, args []string, getenv func(string) string, out io.Writer) error {
+	const usage = "usage: access-broker catalog refresh <vendor> --as <subject> [--print]"
+	if len(args) < 2 || args[0] != "refresh" {
+		return errors.New(usage)
+	}
+	vendor := args[1]
+	fs := flag.NewFlagSet("catalog refresh", flag.ContinueOnError)
+	as := fs.String("as", "", "IdP subject of a person who has connected the vendor")
+	printSeed := fs.Bool("print", false, "also write the tools in the shape of the seed catalog.json")
+	if err := fs.Parse(args[2:]); err != nil {
+		return err
+	}
+	if *as == "" || fs.NArg() != 0 {
+		return errors.New(usage)
+	}
+	cfg, err := loadConfig(nil, getenv)
+	if err != nil {
+		return err
+	}
+	log := slog.New(slog.DiscardHandler)
+	db, err := store.OpenSQLite(ctx, cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	box, err := secretbox.New(cfg.VaultKey)
+	if err != nil {
+		return err
+	}
+	vlt, err := newVault(cfg, db, box, log)
+	if err != nil {
+		return err
+	}
+	v, ok := vlt.Vendors.Get(vendor)
+	if !ok {
+		return fmt.Errorf("unknown vendor %q (known: %s)", vendor, strings.Join(vlt.Vendors.Names(), ", "))
+	}
+	ups := &mcpgw.Upstreams{Tokens: vlt, Vendors: vlt.Vendors, Log: log}
+	defer ups.Close()
+	tools, err := ups.ListTools(ctx, *as, vendor)
+	if err != nil {
+		return fmt.Errorf("list %s tools as %s: %w", vendor, *as, err)
+	}
+	cats := &mcpgw.Catalogs{Store: db, Log: log}
+	if err := cats.Save(ctx, vendor, tools); err != nil {
+		return err
+	}
+	if !*printSeed {
+		fmt.Fprintf(out, "stored %d %s tools\n", len(tools), vendor)
+		return nil
+	}
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(map[string]any{
+		"source": fmt.Sprintf("captured from %s on %s by access-broker catalog refresh", v.MCPURL(), time.Now().UTC().Format("2006-01-02")),
+		"tools":  tools,
+	})
 }

@@ -4,13 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/oauth2"
+
+	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/secretbox"
 	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/store"
+	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/vendortest"
 )
 
 func goodEnv(t *testing.T) map[string]string {
@@ -153,5 +160,114 @@ func TestInspectConnections(t *testing.T) {
 	}
 	if err := run(ctx, []string{"inspect", "tokens"}, getenv(env), &out); err == nil {
 		t.Fatal("unknown inspect target accepted")
+	}
+}
+
+// The gateway is mounted: /mcp/linear refuses a request without a JWT and
+// answers 405 to GET, and /healthz still works.
+func TestRunMountsGateway(t *testing.T) {
+	env := goodEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out syncBuf
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, nil, getenv(env), &out) }()
+	var addr string
+	deadline := time.Now().Add(5 * time.Second)
+	for addr == "" {
+		for _, line := range strings.Split(out.String(), "\n") {
+			var l struct {
+				Msg  string `json:"msg"`
+				Addr string `json:"addr"`
+			}
+			if json.Unmarshal([]byte(line), &l) == nil && l.Msg == "access-broker listening" {
+				addr = l.Addr
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("did not start: %s", out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	resp, err := http.Post("http://"+addr+"/mcp/linear", "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") == "" {
+		t.Fatalf("POST /mcp/linear without a JWT: HTTP %d", resp.StatusCode)
+	}
+	resp, _ = http.Get("http://" + addr + "/mcp/linear")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /mcp/linear: HTTP %d", resp.StatusCode)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// catalog refresh lists the vendor's tools as a connected person, stores
+// them, and with --print writes the seed's shape.
+func TestCatalogRefresh(t *testing.T) {
+	ctx := context.Background()
+	fake := vendortest.New(t)
+	fake.ServeMCP()
+	env := goodEnv(t)
+	env["LINEAR_MCP_URL"] = fake.MCPURL()
+	cfg, err := loadConfig(nil, getenv(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.OpenSQLite(ctx, cfg.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, _ := secretbox.New(cfg.VaultKey)
+	vlt, err := newVault(cfg, db, box, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.UpsertUser(ctx, store.User{Subject: "sub-bob", Issuer: "iss", Email: "bob@acme.dev", SlackTeam: "T1", SlackUser: "U2"})
+	v, _ := vlt.Vendors.Get("linear")
+	oc, err := v.OAuth(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := oauth2.GenerateVerifier()
+	back := fake.Browse(t, oc.AuthCodeURL("s", oauth2.S256ChallengeOption(verifier)))
+	tok, err := vlt.Exchange(ctx, v, "sub-bob", back.Query().Get("code"), verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vlt.Save(ctx, "sub-bob", "linear", tok); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	var out bytes.Buffer
+	if err := run(ctx, []string{"catalog", "refresh", "linear", "--as", "sub-bob", "--print"}, getenv(env), &out); err != nil {
+		t.Fatal(err)
+	}
+	var seed struct {
+		Source string            `json:"source"`
+		Tools  []json.RawMessage `json:"tools"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &seed); err != nil || len(seed.Tools) != 2 || !strings.Contains(seed.Source, fake.MCPURL()) {
+		t.Fatalf("printed seed: %v\n%s", err, out.String())
+	}
+	if strings.Contains(out.String(), "lin_at_") {
+		t.Fatal("printed a token")
+	}
+	db, _ = store.OpenSQLite(ctx, cfg.DBPath)
+	defer db.Close()
+	if c, err := db.GetCatalog(ctx, "linear"); err != nil || !strings.Contains(string(c.ToolsJSON), "list_issues") {
+		t.Fatalf("stored catalog: %v", err)
+	}
+	for _, bad := range [][]string{{"catalog"}, {"catalog", "refresh", "linear"}, {"catalog", "refresh", "github", "--as", "x"}} {
+		if err := run(ctx, bad, getenv(env), &out); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
 	}
 }

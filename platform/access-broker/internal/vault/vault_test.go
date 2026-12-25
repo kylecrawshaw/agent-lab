@@ -276,9 +276,34 @@ func TestInvalidate(t *testing.T) {
 	ctx := context.Background()
 	fx := setup(t)
 	fx.connect(t, fx.fake, "linear", "sub-alice", "alice")
-	fx.v.Invalidate(ctx, "sub-alice", "linear")
+	_, used, err := fx.v.TokenVersion(ctx, "sub-alice", "linear")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.v.Invalidate(ctx, "sub-alice", "linear", used)
 	if _, err := fx.v.Token(ctx, "sub-alice", "linear"); !errors.Is(err, ErrNotConnected) {
 		t.Fatal("still connected after Invalidate")
+	}
+}
+
+// TestLateInvalidateKeepsNewConnection: a 401 for a token handed out before
+// the person connected again does not delete the new connection.
+func TestLateInvalidateKeepsNewConnection(t *testing.T) {
+	ctx := context.Background()
+	fx := setup(t)
+	fx.connect(t, fx.fake, "linear", "sub-alice", "alice")
+	_, old, err := fx.v.TokenVersion(ctx, "sub-alice", "linear")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.connect(t, fx.fake, "linear", "sub-alice", "alice")
+	fx.v.Invalidate(ctx, "sub-alice", "linear", old)
+	if tok, err := fx.v.Token(ctx, "sub-alice", "linear"); err != nil || fx.owner(t, fx.fake, tok) != "alice" {
+		t.Fatalf("the new connection was deleted by a late 401: %v", err)
+	}
+	fx.v.Invalidate(ctx, "sub-alice", "linear", nil)
+	if _, err := fx.v.Token(ctx, "sub-alice", "linear"); err != nil {
+		t.Fatalf("an Invalidate without a version deleted the connection: %v", err)
 	}
 }
 
