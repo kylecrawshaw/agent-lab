@@ -1,0 +1,30 @@
+# NetworkPolicy kagent-ui-ingress: the kagent UI (nginx and the single-page
+# app on 8080) accepts connections only from kagent-oauth2-proxy, so every
+# browser session has passed the Keycloak login (PR 2b).
+#
+# Tilt's kagent-ui port-forward points at the proxy in identity mode; a
+# kubectl port-forward straight to the UI pod still bypasses this policy
+# (docs/security.md). Labels: see controller.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kagent-ui-ingress
+  namespace: kagent
+  labels:
+    app.kubernetes.io/part-of: agent-lab
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kagent
+      app.kubernetes.io/instance: kagent
+      app.kubernetes.io/component: ui
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: oauth2-proxy
+              app.kubernetes.io/instance: kagent
+      ports:
+        - port: 8080
+          protocol: TCP

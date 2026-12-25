@@ -1,0 +1,35 @@
+# NetworkPolicy company-kb-ingress: company-kb accepts MCP calls on 8080 only
+# from agent runtimes. It checks every caller's Keycloak token itself
+# (company/identity), so this is defence in depth: a pod that is not an agent
+# cannot even try a token.
+#
+# Agent runtimes reach company-kb through the Substrate egress gateway, the
+# same source as the controller's RUNTIME-CALLBACKS rule; keep the two `from`
+# lists the same (test/hack/netpol.bats checks it). kagent's own tool
+# discovery does not call company-kb in identity mode (the RemoteMCPServer
+# has kagent.dev/discovery: disabled), and the kubelet's /healthz probe comes
+# from the node. Tilt's port-forward on localhost:8091 is not subject to the
+# policy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: company-kb-ingress
+  namespace: company
+  labels:
+    app.kubernetes.io/part-of: agent-lab
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: company-kb
+  policyTypes: [Ingress]
+  ingress:
+    # RUNTIME-CALLBACKS: agent runtimes, through the Substrate egress gateway
+    # (see controller.yaml rule 5 for why the whole namespace, and how to
+    # narrow it).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ate-system
+      ports:
+        - port: 8080
+          protocol: TCP

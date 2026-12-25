@@ -136,5 +136,6 @@ test: ## Go tests, shellcheck, the skills digest check, and kustomize renders (w
 	kubectl kustomize agents/company >/dev/null
 	kubectl kustomize identity/company >/dev/null
 	kubectl kustomize identity/agents/company >/dev/null
+	kubectl kustomize platform/kagent-policy >/dev/null
 	for c in agents/connectors/*/; do kubectl kustomize "$$c" >/dev/null || exit 1; done
 	@echo ok

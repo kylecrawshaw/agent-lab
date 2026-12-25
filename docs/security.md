@@ -29,9 +29,12 @@ Mitigations, none of which is applied by default:
 - **Do not expose it.** Keep `localhost:8090` local; do not add an Ingress or
   LoadBalancer for the bridge.
 - **NetworkPolicy.** Allow ingress to the bridge pods only from the namespaces
-  that need it. Whether minikube's default CNI enforces NetworkPolicy has not
-  been verified for this lab, so test that a blocked call really fails. A
-  starting point (not applied by any kustomization):
+  that need it. A policy does nothing unless the cluster's CNI enforces it,
+  and the lab's default minikube cluster is not created with one that is
+  known to. `hack/netpol-check.sh` tells you: it fails when a deny-all policy
+  does not stop a probe pod. A cluster made with `LAB_IDENTITY=locked` uses
+  Cilium or Calico (see [Network policy](#network-policy-lab_identitylocked)).
+  A starting point (not applied by any kustomization):
 
   ```yaml
   apiVersion: networking.k8s.io/v1
@@ -286,3 +289,87 @@ again; her Sessions stay.
   are never written to `.env` or the repository. The admin password is
   readable by anyone with access to Secrets in the `keycloak` namespace.
 
+## Network policy (`LAB_IDENTITY=locked`)
+
+In locked mode kagent trusts the identity in a token it does not verify
+itself (`trusted-proxy`), so only the listed callers may open a connection
+to it. `platform/kagent-policy` holds three NetworkPolicies, applied by Tilt
+as the `kagent-policy` resource in locked mode only. Each selects its pods
+and lists who may connect; every other source, and every port not named, is
+refused. Egress is not restricted.
+
+| Policy | Pods | Allowed callers |
+|---|---|---|
+| `kagent-controller-ingress` (`kagent`) | controller (`app.kubernetes.io/component: controller`) | on 8083 only: the kagent UI (its nginx proxies `/api/`, `/a2a/` and `/mcp`); `kagent-oauth2-proxy` (the `/agents/` upstream the Slack bot and `hack/invoke.sh` use); `trigger-bridge` and `slack-bot` in `kagent-triggers` (ServiceAccount tokens); the controller itself (tool discovery for the chart's `kagent` RemoteMCPServer, which points at the controller's own `/mcp`); agent runtimes, through the Substrate egress gateway in `ate-system` |
+| `kagent-ui-ingress` (`kagent`) | UI (`app.kubernetes.io/component: ui`) | on 8080: `kagent-oauth2-proxy` only |
+| `company-kb-ingress` (`company`) | company-kb | on 8080: agent runtimes, through the egress gateway in `ate-system` |
+
+The controller's TLS listener on 8444, which kagent 1.1.0 always starts and
+which serves the same API with the same authentication, is open to nobody:
+runtimes use the plaintext URL until `config.runtimeDefaults.controlPlaneUrl`
+moves them to https. The metrics listener is off in the lab. Each policy file
+names its callers and why they are there.
+
+What it does not stop:
+
+- **`kubectl port-forward`.** A port-forward enters the pod through the
+  kubelet and is not subject to NetworkPolicy. Tilt forwards the proxy, not the
+  controller, in locked mode, but anyone with kubectl access to the cluster
+  can still forward the controller's 8083 or 8444 by hand and reach the path
+  that accepts an unsigned JWT.
+- **Sources that look the same.** A policy allows a port as a whole: HTTP,
+  MCP and gRPC share 8083, so it cannot tell a runtime's TaskStore call from
+  an API call. Runtime callbacks are authenticated by Actor JWTs bound to their
+  Session, which is what stops a sandbox from acting as a person.
+- **Anything in `ate-system`.** The runtime rule admits the whole Substrate
+  namespace, because kagent's docs say runtimes reach the controller through
+  the egress gateway there but do not name the gateway's pod labels. Narrow it
+  with a `podSelector` once a flow log shows the gateway pods (the comment on
+  rule 5 in `controller.yaml` says how, including the node-address
+  alternative). This rule matters more than the others: in `trusted-proxy`
+  mode the controller believes the claims of any JWT that reaches it,
+  checked or not, and the egress gateway carries every agent sandbox's
+  traffic. Everything in `ate-system` can act as any person, and so can a
+  sandbox, unless the gateway replaces the `Authorization` header with the
+  run's Actor JWT on the way to the controller. No NetworkPolicy can fix that
+  case, so `make smoke-auth` checks it in locked mode: from inside the
+  `handoff-probe` Agent's sandbox it sends the controller an unsigned JWT with
+  Alice's claims, and fails if that gets a task.
+
+**Checked so far.** The policies were written against the kagent 1.1.0 chart's
+pod labels and its docs, and rendered and tested without a cluster
+(`test/hack/netpol.bats`). The oauth2-proxy pod labels are the oauth2-proxy
+chart's usual selector labels (`app.kubernetes.io/name: oauth2-proxy`,
+`app.kubernetes.io/instance: kagent`); the subchart itself was not read. No
+run on a cluster with an enforcing CNI is recorded yet (spike S4): whether
+Substrate sandboxes keep working under Cilium or Calico, and which source the
+controller sees for runtime callbacks. Until that run, check a locked lab with
+`hack/netpol-check.sh --lab` (which also fails when a selector, such as the
+oauth2-proxy labels, matches no pod; `make smoke-auth` runs it) and a full
+demo pass (`make smoke-auth`,
+`make demo-identity`, a trigger run, a concierge hand-off). Substrate installs
+its own NetworkPolicies in `ate-system`; an enforcing CNI applies them for the
+first time.
+
+### Which clusters enforce it
+
+The policies use only `networking.k8s.io/v1` NetworkPolicy (pod, namespace and
+port selectors), never Calico or Cilium resources, so the same files apply on
+any cluster whose network plugin enforces NetworkPolicy:
+
+- **minikube.** `hack/cluster-up.sh` starts the cluster with `--cni cilium`
+  in locked mode, or `--cni calico` with `LAB_CNI=calico` in `.env`. On a
+  cluster that is already running it runs `hack/netpol-check.sh` and stops if
+  the check fails, because the CNI is chosen when a cluster is created:
+  `make nuke && make up` recreates it (see
+  [identity.md](identity.md#moving-from-demo-to-locked)).
+- **EKS.** Turn on network policy in the Amazon VPC CNI add-on
+  (`enableNetworkPolicy: "true"` in its configuration), or run Calico or
+  Cilium.
+- **GKE.** Standard clusters need GKE Dataplane V2 or network policy
+  enforcement turned on; Autopilot clusters already enforce it.
+
+On any of them, `hack/netpol-check.sh` confirms enforcement before you rely
+on it. Standard NetworkPolicy cannot match hostnames or URL paths. That is
+fine here: it only guards who reaches the controller, the UI and company-kb,
+and Substrate's egress policy already limits where agents go.

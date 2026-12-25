@@ -27,6 +27,8 @@
 #   access-broker   sign-in pages and the token API the Slack bot calls
 #                (platform/access-broker), with LAB_IDENTITY
 #   try-identity alice and bob ask the same question (hack/demo-identity.sh)
+#   kagent-policy   who may reach the kagent controller, UI and company-kb
+#                (platform/kagent-policy), with LAB_IDENTITY=locked
 #   flaky-api    a crash-looping demo workload (start it by hand)
 #   try-*        buttons that send a prompt, a webhook or an alert
 
@@ -358,6 +360,21 @@ if IDENTITY:
     )
 else:
     print('identity: off (set LAB_IDENTITY=demo in .env, see docs/identity.md)')
+
+# Locked mode only: standard NetworkPolicies so that only the listed callers
+# reach the kagent controller (8083 and 8444), the UI and company-kb
+# (platform/kagent-policy). hack/cluster-up.sh makes sure the cluster's CNI
+# enforces them; docs/security.md lists every caller.
+if IDENTITY == 'locked':
+    policy_yaml = kustomize('platform/kagent-policy')
+    k8s_yaml(policy_yaml)
+    k8s_resource(
+        new_name='kagent-policy',
+        objects=objects_of(policy_yaml),
+        # The policies live in the kagent and company namespaces.
+        resource_deps=['kagent', 'company-kb'],
+        labels=['identity'],
+    )
 
 connector_resources = []
 for name, var in CONNECTORS:
