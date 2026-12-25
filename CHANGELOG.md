@@ -21,6 +21,14 @@ tagged yet, so everything below is unreleased.
   a devcontainer.
 - Docs index, recipes, skills review criteria, roadmap; bats tests for `hack/`
   (`make test-hack`); an `extended` workflow (weekly and on demand).
+- Optional per-person identity, step 1a: with `LAB_IDENTITY=demo` in `.env`,
+  Tilt runs Keycloak (`platform/keycloak`, realm `acme` with clients
+  `slack-bot`, `kagent` and `lab-cli`, groups `people-ops` and `finance`) and
+  `hack/keycloak.sh` seeds `alice` and `bob` from `LAB_ALICE_EMAIL`,
+  `LAB_BOB_EMAIL` and `LAB_USER_PASSWORD`. `hack/token.sh alice|bob` (`make
+  token USER=alice`) prints a lab access token. `hack/secrets.sh` generates the
+  Keycloak admin and access-broker keys once. Off by default: with the flag
+  unset nothing changes. See `docs/identity.md`.
 
 ### Changed
 - GitHub Actions are pinned to commit SHAs.

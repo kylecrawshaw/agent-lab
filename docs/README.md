@@ -8,6 +8,7 @@
 | [recipes.md](recipes.md) | adding an agent, a skill, a connector, a trigger |
 | [skills-review.md](skills-review.md) | what reviewers look for in a skill |
 | [security.md](security.md) | what is and is not protected; read before exposing anything |
+| [identity.md](identity.md) | optional per-person identity (`LAB_IDENTITY`): Keycloak, sign-in, tokens |
 | [published-images.md](published-images.md) | the GHCR images and how to deploy them without Tilt |
 | [releasing.md](releasing.md) | versioning policy and how to cut a release |
 | [maintainers.md](maintainers.md) | branch protection and repository settings |

@@ -1,0 +1,13 @@
+# Keycloak for per-person identity (docs/identity.md). Applied by Tilt only
+# when LAB_IDENTITY is set in .env. realm.json holds the realm `acme` with no
+# users and no secrets; hack/keycloak.sh adds alice and bob and sets the
+# client secrets.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - keycloak.yaml
+configMapGenerator:
+  - name: keycloak-realm
+    namespace: keycloak
+    files:
+      - realm.json

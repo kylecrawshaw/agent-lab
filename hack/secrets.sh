@@ -7,15 +7,17 @@
 #   LINEAR_API_KEY                    -> kagent/mcp-linear
 #   GITHUB_TOKEN                      -> kagent/mcp-github
 #   OPENROUTER_API_KEY                -> company/design-studio (image generation)
+#   LAB_IDENTITY (demo or locked)     -> keycloak/keycloak-admin, access-broker/access-broker
+#                                        and kagent-triggers/slack-bot-broker, generated here
 #
 # A Secret whose key was removed from .env is deleted, so the matching
 # connector stops working instead of silently using an old key.
 set -euo pipefail
 # Only .env counts: a GITHUB_TOKEN or Slack token that happens to be exported
 # in your shell should not end up in the cluster.
-unset SLACK_BOT_TOKEN SLACK_APP_TOKEN STRIPE_API_KEY LINEAR_API_KEY GITHUB_TOKEN
+unset SLACK_BOT_TOKEN SLACK_APP_TOKEN STRIPE_API_KEY LINEAR_API_KEY GITHUB_TOKEN LAB_IDENTITY
 source "$(dirname "$0")/lib.sh"
-need kubectl
+need kubectl jq
 
 current="$(kubectl config current-context 2>/dev/null || true)"
 [[ "${current}" == "${KUBE_CONTEXT}" ]] ||
@@ -62,4 +64,34 @@ if [[ -n "${OPENROUTER_API_KEY:-}" ]]; then
   apply_secret company design-studio "OPENROUTER_API_KEY=${OPENROUTER_API_KEY}"
 else
   drop_secret company design-studio
+fi
+
+# Per-person identity (docs/identity.md). Nothing here comes from .env: each
+# value is generated the first time and reused after that, because Keycloak
+# keeps its first admin password, and the broker's VAULT_KEY decrypts what it
+# has stored. hack/keycloak.sh adds the client secrets to the same Secrets.
+if identity_on; then
+  # keep_or_new <namespace> <name> <key> <generator>
+  keep_or_new() {
+    local v
+    v="$(secret_value "$1" "$2" "$3")"
+    [[ -n "${v}" ]] || v="$("$4")"
+    printf '%s' "${v}"
+  }
+  admin_password="$(keep_or_new keycloak keycloak-admin password random_secret)"
+  merge_secret keycloak keycloak-admin "username=admin" "password=${admin_password}"
+
+  # STATE_KEY signs sign-in link states; VAULT_KEY encrypts stored refresh
+  # tokens. BROKER_BOT_TOKEN is the bearer the bot shows the broker; only the
+  # broker and the bot mount it.
+  state_key="$(keep_or_new access-broker access-broker STATE_KEY random_key)"
+  vault_key="$(keep_or_new access-broker access-broker VAULT_KEY random_key)"
+  bot_token="$(keep_or_new access-broker access-broker BROKER_BOT_TOKEN random_secret)"
+  merge_secret access-broker access-broker \
+    "STATE_KEY=${state_key}" "VAULT_KEY=${vault_key}" "BROKER_BOT_TOKEN=${bot_token}"
+  merge_secret kagent-triggers slack-bot-broker "BROKER_BOT_TOKEN=${bot_token}"
+else
+  drop_secret keycloak keycloak-admin
+  drop_secret access-broker access-broker
+  drop_secret kagent-triggers slack-bot-broker
 fi
