@@ -1,0 +1,36 @@
+# Grafana (Loki, Tempo, Prometheus), Alloy, kube-state-metrics and mcp-grafana from platform/observability, with Grafana's links pointing at its tailnet name.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: observability
+  namespace: argocd
+  labels:
+    agent-lab.dev/source: repo
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: default
+  source:
+    # The root app (root-app.yaml) replaces repoURL and targetRevision with
+    # GITOPS_REPO and GITOPS_REVISION.
+    repoURL: https://github.com/kylecrawshaw/agent-lab.git
+    targetRevision: main
+    path: deploy/gitops/overlays/observability
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # Ride out first-boot ordering (an image still pulling, a CRD not served
+    # yet) instead of stopping at the first failed sync.
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

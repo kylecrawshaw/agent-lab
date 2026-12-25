@@ -1,0 +1,131 @@
+# Each app gets its own tailnet device and HTTPS name,
+# https://<host>.<your tailnet>.ts.net, with a certificate from Tailscale
+# (MagicDNS and HTTPS must be on in the tailnet). The tag on each proxy decides
+# who can reach it; tailscale/policy.hujson grants:
+#   tag:agent-lab-apps   admins and teammates: Grafana, design-studio
+#   tag:agent-lab-admin  admins only: kagent UI, Argo CD, A2A API, webhooks
+---
+# kagent UI: agents, Sessions and tool approvals. It has no login of its own:
+# everyone who reaches it acts as admin@kagent.dev and can approve tool calls
+# that run with your Stripe and GitHub keys, so it is admin-only. Teammates
+# use the agents from Slack, where approvals go to named approvers.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: kagent-ui-tailnet
+  namespace: kagent
+  labels:
+    agent-lab.dev/tailnet: "true"
+  annotations:
+    tailscale.com/tags: tag:agent-lab-admin
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: kagent-ui
+      port:
+        number: 8080
+  tls:
+    - hosts: [agent-lab-kagent]
+---
+# Grafana: logs, metrics and traces. Everyone signs in anonymously as Editor
+# (overlays/observability): Explore and dashboards, but no data sources, which
+# could otherwise reach the admin-only services from inside the cluster.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grafana-tailnet
+  namespace: observability
+  labels:
+    agent-lab.dev/tailnet: "true"
+  annotations:
+    tailscale.com/tags: tag:agent-lab-apps
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: lgtm
+      port:
+        number: 3000
+  tls:
+    - hosts: [agent-lab-grafana]
+---
+# design-studio: the images the brand-designer agent links to.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: design-studio-tailnet
+  namespace: company
+  labels:
+    agent-lab.dev/tailnet: "true"
+  annotations:
+    tailscale.com/tags: tag:agent-lab-apps
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: design-studio
+      port:
+        number: 8080
+  tls:
+    - hosts: [agent-lab-studio]
+---
+# Argo CD (admin password: make gitops-password).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: argocd-server-tailnet
+  namespace: argocd
+  labels:
+    agent-lab.dev/tailnet: "true"
+  annotations:
+    tailscale.com/tags: tag:agent-lab-admin
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: argocd-server
+      port:
+        number: 80
+  tls:
+    - hosts: [agent-lab-argocd]
+---
+# kagent's A2A gateway and API, for calling agents from scripts (hack/invoke.sh's curl, pointed here).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: kagent-api-tailnet
+  namespace: kagent
+  labels:
+    agent-lab.dev/tailnet: "true"
+  annotations:
+    tailscale.com/tags: tag:agent-lab-admin
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: kagent-controller
+      port:
+        number: 8083
+  tls:
+    - hosts: [agent-lab-api]
+---
+# The trigger bridge's webhooks (triggers/bridge/deploy/rules.yaml).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: trigger-bridge-tailnet
+  namespace: kagent-triggers
+  labels:
+    agent-lab.dev/tailnet: "true"
+  annotations:
+    tailscale.com/tags: tag:agent-lab-admin
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: trigger-bridge
+      port:
+        number: 8080
+  tls:
+    - hosts: [agent-lab-webhooks]

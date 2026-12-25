@@ -49,6 +49,31 @@ stop: ## Stop the cluster and keep its state
 nuke: ## Delete the cluster and everything in it
 	hack/cluster-down.sh --delete
 
+.PHONY: gitops-up
+gitops-up: env ## GitOps cluster: second minikube profile, Argo CD, tailnet-only apps (deploy/gitops/README.md)
+	hack/gitops-up.sh
+
+.PHONY: gitops-status
+gitops-status: ## Argo CD apps and tailnet ingresses on the GitOps cluster
+	@source hack/lib.sh && kubectl --context "$$GITOPS_PROFILE" -n argocd get applications && \
+	  kubectl --context "$$GITOPS_PROFILE" get ingress -A -l agent-lab.dev/tailnet=true
+
+.PHONY: gitops-password
+gitops-password: ## Print the admin passwords for Argo CD and Grafana (user admin for both)
+	@source hack/lib.sh && \
+	  printf 'Argo CD: ' && { kubectl --context "$$GITOPS_PROFILE" -n argocd get secret argocd-initial-admin-secret \
+	    -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || printf '(initial secret deleted; use the password you set)'; } && echo && \
+	  printf 'Grafana: ' && kubectl --context "$$GITOPS_PROFILE" -n observability get secret grafana-admin \
+	    -o jsonpath='{.data.password}' | base64 -d && echo
+
+.PHONY: gitops-stop
+gitops-stop: ## Stop the GitOps cluster and keep its state
+	hack/gitops-down.sh
+
+.PHONY: gitops-nuke
+gitops-nuke: ## Take the GitOps apps off the tailnet and delete that cluster
+	hack/gitops-down.sh --delete
+
 .PHONY: invoke
 invoke: ## Send PROMPT to AGENT over A2A, e.g. make invoke AGENT=k8s-triage PROMPT="..."
 	hack/invoke.sh "$(AGENT)" "$(PROMPT)"
@@ -113,6 +138,9 @@ test: ## Go tests, shellcheck, the skills digest check, and kustomize renders (w
 	kubectl kustomize triggers/slack/deploy >/dev/null
 	kubectl kustomize company >/dev/null
 	kubectl kustomize platform/observability >/dev/null
+	for d in deploy/gitops/apps deploy/gitops/tailnet deploy/gitops/overlays/*/; do \
+	  [[ -f $$d/kustomization.yaml ]] && grep -q '^kind: Component' $$d/kustomization.yaml && continue; \
+	  kubectl kustomize "$$d" >/dev/null || exit 1; done
 	kubectl kustomize agents/company >/dev/null
 	for c in agents/connectors/*/; do kubectl kustomize "$$c" >/dev/null || exit 1; done
 	@echo ok

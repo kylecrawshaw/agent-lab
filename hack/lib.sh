@@ -22,6 +22,20 @@ MINIKUBE_CPUS="${MINIKUBE_CPUS:-6}"
 MINIKUBE_MEMORY="${MINIKUBE_MEMORY:-12g}"
 MINIKUBE_DISK="${MINIKUBE_DISK:-60g}"
 
+# The GitOps cluster (deploy/gitops, `make gitops-up`) is a second minikube
+# profile, so Argo CD never fights Tilt over the dev cluster. hack/gitops-*.sh
+# export LAB_TARGET=gitops before they call the other scripts.
+GITOPS_PROFILE="${GITOPS_PROFILE:-agent-lab-gitops}"
+if [[ "${LAB_TARGET:-dev}" == "gitops" ]]; then
+  MINIKUBE_PROFILE="${GITOPS_PROFILE}"
+  KUBE_CONTEXT="${GITOPS_PROFILE}"
+  # Argo CD and the Tailscale proxies need about 2 GB more than the dev loop.
+  MINIKUBE_MEMORY="${GITOPS_MEMORY:-14g}"
+  MINIKUBE_CPUS="${GITOPS_CPUS:-${MINIKUBE_CPUS}}"
+  # Its own registry port, so a forward never lands on the dev cluster's.
+  REGISTRY_PORT="${GITOPS_REGISTRY_PORT:-5002}"
+fi
+
 KAGENT_VERSION="${KAGENT_VERSION:-1.1.0}"
 KAGENT_NAMESPACE="${KAGENT_NAMESPACE:-kagent}"
 MODEL_PROVIDER="${MODEL_PROVIDER:-OpenAI}"

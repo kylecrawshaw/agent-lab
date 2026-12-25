@@ -1,0 +1,17 @@
+# Child Applications of the root app (root-app.yaml). Sync waves order them:
+#    0 observability, agents, company, trigger-bridge
+#    1 company-agents, slack-bot, tailscale-operator
+#    2 tailnet-access (ingresses and RBAC)
+# kagent and Agent Substrate are not here: `kagent install` also creates
+# Substrate's CA and JWT pools, so hack/gitops-up.sh runs it before Argo CD.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - tailscale-operator.yaml
+  - observability.yaml
+  - agents.yaml
+  - company.yaml
+  - trigger-bridge.yaml
+  - company-agents.yaml
+  - slack-bot.yaml
+  - tailnet-access.yaml

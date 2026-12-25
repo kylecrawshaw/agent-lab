@@ -1,0 +1,66 @@
+# platform/observability as Tilt applies it, with anonymous visitors lowered
+# from Admin to Editor and Grafana's root URL set to its tailnet name, so the links Grafana and mcp-grafana hand out open for
+# teammates. The tailnet's domain comes from the agent-lab-tailnet ConfigMap
+# that hack/gitops-up.sh writes from TS_TAILNET_DOMAIN, so it stays out of git.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../platform/observability
+patches:
+  - target:
+      kind: Deployment
+      name: lgtm
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/0/env/0/name
+        value: GF_SERVER_ROOT_URL
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: https://agent-lab-grafana.$(TAILNET_DOMAIN)
+      # Before GF_SERVER_ROOT_URL, which refers to it.
+      - op: add
+        path: /spec/template/spec/containers/0/env/0
+        value:
+          name: TAILNET_DOMAIN
+          valueFrom:
+            configMapKeyRef:
+              name: agent-lab-tailnet
+              key: domain
+      # otel-lgtm signs every visitor in anonymously as Admin. An Admin can add
+      # a data source that points at any in-cluster service (the A2A API, the
+      # webhooks), so teammates get Editor: Explore and dashboards only.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: GF_AUTH_ANONYMOUS_ORG_ROLE
+          value: Editor
+      # The built-in admin user would otherwise keep Grafana's default
+      # password, admin, which anyone could sign in with. hack/gitops-up.sh
+      # makes a random one in the grafana-admin Secret.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: GF_SECURITY_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: grafana-admin
+              key: password
+  # mcp-grafana listed data sources as the anonymous Admin; it signs in as
+  # the admin user instead.
+  - target:
+      kind: Deployment
+      name: mcp-grafana
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: GRAFANA_USERNAME
+          value: admin
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: GRAFANA_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: grafana-admin
+              key: password

@@ -1,0 +1,20 @@
+# The lab's own images, as .github/workflows/images.yaml publishes them to GHCR
+# (public packages, built for arm64 too). The manifests keep bare image names
+# for Tilt; this component maps them for Argo CD. Bump newTag to a newer
+# sha-<short sha> from main, or to a release such as 0.1.0, to roll out.
+#
+# To test a local change without publishing, build it with the same name and
+# tag and run `minikube -p agent-lab-gitops image load <name>:<tag>`; the tag
+# is not :latest, so the node uses the loaded image.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+images:
+  - name: company-kb
+    newName: ghcr.io/kylecrawshaw/agent-lab/company-kb
+    newTag: sha-e0c75e6
+  - name: design-studio
+    newName: ghcr.io/kylecrawshaw/agent-lab/design-studio
+    newTag: sha-e0c75e6
+  - name: trigger-bridge
+    newName: ghcr.io/kylecrawshaw/agent-lab/trigger-bridge
+    newTag: sha-e0c75e6

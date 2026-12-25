@@ -1,0 +1,34 @@
+# The root of the app-of-apps. hack/gitops-up.sh fills in __REPO__ and
+# __REVISION__ (GITOPS_REPO and GITOPS_REVISION in .env) and applies it, so you
+# can point the cluster at a fork or a branch without editing apps/.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: agent-lab
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: __REPO__
+    targetRevision: __REVISION__
+    path: deploy/gitops/apps
+    kustomize:
+      # Every child app that reads this repo gets the same repo and revision.
+      patches:
+        - target:
+            kind: Application
+            labelSelector: agent-lab.dev/source=repo
+          patch: |-
+            - op: replace
+              path: /spec/source/repoURL
+              value: __REPO__
+            - op: replace
+              path: /spec/source/targetRevision
+              value: __REVISION__
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

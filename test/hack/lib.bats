@@ -47,3 +47,21 @@ teardown() {
   [ "$status" -eq 0 ]
   [ "$output" = "agent-lab" ]
 }
+
+@test "LAB_TARGET=gitops points the scripts at the GitOps profile" {
+  run bash -c 'export LAB_TARGET=gitops; source "$1/hack/lib.sh"; echo "${MINIKUBE_PROFILE} ${KUBE_CONTEXT} ${MINIKUBE_MEMORY}"' _ "${TMP}"
+  [ "$status" -eq 0 ]
+  [ "$output" = "agent-lab-gitops agent-lab-gitops 14g" ]
+}
+
+@test "the dev profile is unchanged without LAB_TARGET" {
+  run bash -c 'unset LAB_TARGET; source "$1/hack/lib.sh"; echo "${MINIKUBE_PROFILE} ${KUBE_CONTEXT}"' _ "${TMP}"
+  [ "$status" -eq 0 ]
+  [ "$output" = "agent-lab agent-lab" ]
+}
+
+@test "the GitOps cluster gets its own registry port" {
+  run bash -c 'export LAB_TARGET=gitops; unset REGISTRY_PORT; source "$1/hack/lib.sh"; echo "${REGISTRY_PORT}"' _ "${TMP}"
+  [ "$status" -eq 0 ]
+  [ "$output" = "5002" ]
+}

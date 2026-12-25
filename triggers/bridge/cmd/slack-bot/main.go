@@ -234,6 +234,11 @@ func main() {
 	}
 	cfg.FallbackChannel = strings.TrimSpace(os.Getenv("SLACK_APPROVAL_FALLBACK_CHANNEL"))
 	cfg.FallbackOwner = strings.TrimSpace(os.Getenv("SLACK_APPROVAL_FALLBACK_OWNER"))
+	// KAGENT_UI_URL overrides slack.yaml's uiURL, so a cluster that serves the
+	// UI elsewhere (deploy/gitops puts it on the tailnet) can link it.
+	if u := strings.TrimSpace(os.Getenv("KAGENT_UI_URL")); u != "" {
+		cfg.UIURL = u
+	}
 	botToken, appToken := os.Getenv("SLACK_BOT_TOKEN"), os.Getenv("SLACK_APP_TOKEN")
 	if botToken == "" || appToken == "" {
 		log.Error("SLACK_BOT_TOKEN and SLACK_APP_TOKEN must be set")

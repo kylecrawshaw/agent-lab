@@ -1,0 +1,27 @@
+# company/ from the published images, with design-studio's image links pointing
+# at its tailnet name so teammates can open the images agents make.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../company
+components:
+  - ../images
+patches:
+  - target:
+      kind: Deployment
+      name: design-studio
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env
+        value:
+          - name: TAILNET_DOMAIN
+            valueFrom:
+              configMapKeyRef:
+                name: agent-lab-tailnet
+                key: domain
+      - op: test
+        path: /spec/template/spec/containers/0/args/3
+        value: --public-url=http://localhost:8092
+      - op: replace
+        path: /spec/template/spec/containers/0/args/3
+        value: --public-url=https://agent-lab-studio.$(TAILNET_DOMAIN)

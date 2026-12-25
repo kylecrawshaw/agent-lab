@@ -1,0 +1,60 @@
+# Values for the argo-cd Helm chart on the GitOps cluster. hack/gitops-up.sh
+# installs and upgrades Argo CD with these (the chart version is pinned there),
+# so Argo CD does not manage itself. Everything else is an Application in apps/.
+
+# Name objects argocd-server, argocd-repo-server and so on whatever the
+# release is called; tailnet/ingress.yaml points at argocd-server.
+fullnameOverride: argocd
+
+configs:
+  params:
+    # Tailscale terminates TLS at the tailnet ingress (tailnet/ingress.yaml),
+    # so argocd-server serves plain HTTP inside the cluster.
+    server.insecure: true
+  cm:
+    # Already the chart's defaults; set here so a chart upgrade can't turn
+    # them on. Nobody gets a shell in pods from the UI, there is no anonymous
+    # access, and only the admin account exists.
+    exec.enabled: false
+    users.anonymous.enabled: false
+    statusbadge.enabled: false
+    # Report a child Application's health to the root app, so sync waves in
+    # apps/ wait for the Tailscale operator before the ingresses.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil and obj.status.health ~= nil then
+        hs.status = obj.status.health.status
+        if obj.status.health.message ~= nil then
+          hs.message = obj.status.health.message
+        end
+      end
+      return hs
+
+  rbac:
+    # Accounts get no rights unless a policy names them.
+    policy.default: ""
+
+# One laptop, no SSO and no notifications: keep the footprint small.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+
+controller:
+  resources:
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {memory: 1Gi}
+repoServer:
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+server:
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 256Mi}
+redis:
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
