@@ -79,7 +79,7 @@ func TestGitHubEventMatch(t *testing.T) {
 		Repositories: []string{"KyleCrawshaw/*"},
 		IgnoreBots:   true,
 	}
-	if !m.Matches("pull_request", "opened", "kylecrawshaw/agent-lab", "User") {
+	if !m.Matches("pull_request", "opened", "kylecrawshaw/agent-lab", "User", "") {
 		t.Error("should match (repository match is case-insensitive)")
 	}
 	for _, c := range [][4]string{
@@ -90,12 +90,27 @@ func TestGitHubEventMatch(t *testing.T) {
 		{"pull_request", "opened", "", "User"},
 		{"pull_request", "opened", "kylecrawshaw/agent-lab", "Bot"},
 	} {
-		if m.Matches(c[0], c[1], c[2], c[3]) {
+		if m.Matches(c[0], c[1], c[2], c[3], "") {
 			t.Errorf("unexpected match for %v", c)
 		}
 	}
-	if !(GitHubEventMatch{}).Matches("push", "", "", "Bot") {
+	if !(GitHubEventMatch{}).Matches("push", "", "", "Bot", "") {
 		t.Error("an empty match should match everything")
+	}
+}
+
+func TestGitHubEventMatchLabels(t *testing.T) {
+	m := GitHubEventMatch{Events: []string{"pull_request"}, Actions: []string{"labeled"}, Labels: []string{"review/auto-approve"}}
+	if !m.Matches("pull_request", "labeled", "o/r", "User", "Review/Auto-Approve") {
+		t.Error("label match should ignore case")
+	}
+	for _, l := range []string{"", "bug", "review/serious-human"} {
+		if m.Matches("pull_request", "labeled", "o/r", "User", l) {
+			t.Errorf("label %q should not match", l)
+		}
+	}
+	if !(GitHubEventMatch{}).Matches("pull_request", "labeled", "o/r", "User", "bug") {
+		t.Error("a rule without labels matches any label")
 	}
 }
 

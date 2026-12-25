@@ -7,6 +7,7 @@
 #   STRIPE_API_KEY                    -> kagent/mcp-stripe   (Authorization: Bearer ...)
 #   LINEAR_API_KEY                    -> kagent/mcp-linear
 #   GITHUB_TOKEN                      -> kagent/mcp-github
+#   GITHUB_APPROVER_TOKEN             -> kagent/mcp-github-approver (pr-approver; falls back to GITHUB_TOKEN)
 #   OPENROUTER_API_KEY                -> company/design-studio (image generation)
 #
 # A Secret whose key was removed from .env is deleted, so the matching
@@ -14,7 +15,7 @@
 set -euo pipefail
 # Only .env counts: a GITHUB_TOKEN or Slack token that happens to be exported
 # in your shell should not end up in the cluster.
-unset SLACK_BOT_TOKEN SLACK_APP_TOKEN STRIPE_API_KEY LINEAR_API_KEY GITHUB_TOKEN \
+unset SLACK_BOT_TOKEN SLACK_APP_TOKEN STRIPE_API_KEY LINEAR_API_KEY GITHUB_TOKEN GITHUB_APPROVER_TOKEN \
   GITHUB_WEBHOOK_SECRET GITHUB_WEBHOOK_SECRET_PREVIOUS
 source "$(dirname "$0")/lib.sh"
 need kubectl
@@ -70,6 +71,16 @@ for pair in stripe:STRIPE_API_KEY linear:LINEAR_API_KEY github:GITHUB_TOKEN; do
     drop_secret "${KAGENT_NAMESPACE}" "mcp-${name}"
   fi
 done
+
+# The pr-approver agent approves pull requests with its own credential, so the
+# reviewer's token never needs to be able to. Use a token from a different
+# account (GitHub will not let you approve your own pull request). Without
+# GITHUB_APPROVER_TOKEN it uses GITHUB_TOKEN, which works for others' pull requests.
+if [[ -n "${GITHUB_APPROVER_TOKEN:-${GITHUB_TOKEN:-}}" ]]; then
+  apply_secret "${KAGENT_NAMESPACE}" mcp-github-approver "authorization=Bearer ${GITHUB_APPROVER_TOKEN:-${GITHUB_TOKEN}}"
+else
+  drop_secret "${KAGENT_NAMESPACE}" mcp-github-approver
+fi
 
 # design-studio (company/mcp-studio) makes images through OpenRouter. It reads
 # the key from the mounted Secret on each call, so a new key needs no restart.

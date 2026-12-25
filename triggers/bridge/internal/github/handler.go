@@ -38,6 +38,8 @@ type EventData struct {
 	Delivery string
 	// Repository is "owner/name", or empty for events without one.
 	Repository string
+	// Label is the name of the label a labeled/unlabeled delivery is about.
+	Label string
 	// Sender is the login of the user or bot that caused the event.
 	Sender string
 	// Payload is the whole event payload, decoded from JSON.
@@ -142,6 +144,7 @@ func (h *Handler) webhook(w http.ResponseWriter, r *http.Request) {
 		Delivery:   delivery,
 		Repository: str(payload, "repository", "full_name"),
 		Sender:     str(payload, "sender", "login"),
+		Label:      str(payload, "label", "name"),
 		Payload:    payload,
 	}
 	senderType := str(payload, "sender", "type")
@@ -149,7 +152,7 @@ func (h *Handler) webhook(w http.ResponseWriter, r *http.Request) {
 	var matched []*config.GitHubEventRule
 	for i := range h.Config.Events {
 		rule := &h.Config.Events[i]
-		if rule.Match.Matches(data.Event, data.Action, data.Repository, senderType) {
+		if rule.Match.Matches(data.Event, data.Action, data.Repository, senderType, data.Label) {
 			matched = append(matched, rule)
 		}
 	}

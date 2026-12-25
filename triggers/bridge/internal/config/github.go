@@ -56,6 +56,10 @@ type GitHubEventMatch struct {
 	// Repositories are "owner/name" patterns; "*" matches one path segment,
 	// so "kylecrawshaw/*" is every repository of that owner.
 	Repositories []string `json:"repositories"`
+	// Labels are label names (case-insensitive) matched against the label that
+	// a `labeled` or `unlabeled` delivery is about (payload label.name). A
+	// delivery with no label never matches a rule that sets this.
+	Labels []string `json:"labels"`
 	// IgnoreBots skips deliveries whose sender is a bot (sender.type "Bot"),
 	// which keeps an agent that comments on a pull request from triggering
 	// itself through the App.
@@ -63,14 +67,26 @@ type GitHubEventMatch struct {
 }
 
 // Matches reports whether a delivery with these fields satisfies the rule.
-func (m GitHubEventMatch) Matches(event, action, repository, senderType string) bool {
+func (m GitHubEventMatch) Matches(event, action, repository, senderType, label string) bool {
 	if m.IgnoreBots && strings.EqualFold(senderType, "Bot") {
 		return false
 	}
 	if len(m.Repositories) > 0 && !MatchRepository(m.Repositories, repository) {
 		return false
 	}
+	if len(m.Labels) > 0 && !hasFold(m.Labels, label) {
+		return false
+	}
 	return in(m.Events, event) && in(m.Actions, action)
+}
+
+func hasFold(list []string, v string) bool {
+	for _, x := range list {
+		if v != "" && strings.EqualFold(x, v) {
+			return true
+		}
+	}
+	return false
 }
 
 // GitHubActionRule exposes POST /github/actions/{name} to GitHub Actions jobs
