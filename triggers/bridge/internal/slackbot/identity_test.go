@@ -416,3 +416,24 @@ func TestApprovalWaitsForTheRequestersSignIn(t *testing.T) {
 		t.Errorf("the decision should go through once Alice is signed in")
 	}
 }
+
+func (f *fakeSlack) logTurn(key string, turn Turn) {
+	if f.turnLog == nil {
+		f.turnLog = map[string][]Turn{}
+	}
+	f.turnLog[key] = append(f.turnLog[key], turn)
+}
+
+// ThreadText returns the people's messages a test put in the thread,
+// followed by what the bot posted there.
+func (f *fakeSlack) ThreadText(_ context.Context, channel, threadTS string) ([]ThreadMessage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := append([]ThreadMessage(nil), f.thread[channel+"/"+threadTS]...)
+	for _, r := range f.replies {
+		if r.channel == channel && r.thread == threadTS {
+			out = append(out, ThreadMessage{User: "UBOT", Bot: true, Name: r.as, Text: r.text, Blocks: len(r.blocks) > 0})
+		}
+	}
+	return out, nil
+}

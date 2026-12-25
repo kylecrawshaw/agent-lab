@@ -107,7 +107,9 @@ func questionElement(i int, item a2a.QuestionItem) slack.BlockElement {
 }
 
 // postQuestion posts the form and, for a single free-text question,
-// remembers it so a typed reply in the thread can answer it.
+// remembers it so a typed reply in the thread can answer it. In identity mode
+// it is kept per person (sessionKey), so two people's questions in one
+// thread don't overwrite each other.
 func (h *Handler) postQuestion(ctx context.Context, channel, thread, agent, requester string, res *a2a.Result, handoff bool) error {
 	_, name, _ := splitRef(agent)
 	text, blocks, p := h.questionBlocks(agent, requester, res, handoff)
@@ -125,7 +127,7 @@ func (h *Handler) postQuestion(ctx context.Context, channel, thread, agent, requ
 		if h.questions == nil {
 			h.questions = map[string]pendingQuestion{}
 		}
-		h.questions[channel+"/"+thread] = p
+		h.questions[h.sessionKey(channel, thread, requester)] = p
 		h.mu.Unlock()
 	}
 	return nil
@@ -135,7 +137,9 @@ func (h *Handler) postQuestion(ctx context.Context, channel, thread, agent, requ
 // free-text question as the answer to it. It returns false when the thread
 // has no such question or this person may not answer it, and the message is
 // then handled as usual. A plain message is never forwarded to a paused run:
-// kagent would drop the pending question.
+// kagent would drop the pending question. key is sessionKey for the person
+// typing: in identity mode only their own question is answered this way, and
+// approvers answer someone else's with the form's Submit button.
 func (h *Handler) typedAnswer(ctx context.Context, in Inbound, key, text string) bool {
 	h.mu.Lock()
 	p, ok := h.questions[key]
@@ -216,17 +220,17 @@ func (h *Handler) answer(ctx context.Context, channel, messageTS, thread string,
 		return
 	}
 	// The answer is sent with the requester's own sign-in in identity mode.
-	if !h.requesterReady(ctx, channel, thread, by, p.Requester) {
+	if !h.requesterReady(ctx, channel, thread, by, p.Requester, p.Handoff) {
 		return
 	}
-	cur, err := h.Task(ctx, h.userID(p.Requester), ns, name, p.TaskID)
+	cur, err := h.Task(ctx, h.runAs(p.Requester, p.Handoff), ns, name, p.TaskID)
 	if err != nil {
 		h.Log.Error("read paused task", "agent", p.Agent, "task", p.TaskID, "error", err)
 		h.reply(ctx, channel, thread, fmt.Sprintf(":warning: I couldn't read the question from `%s`: %s", p.Agent, err), "")
 		return
 	}
 	if cur.State != "TASK_STATE_INPUT_REQUIRED" || cur.Question == nil || cur.Question.ID != p.RequestID {
-		h.forgetQuestion(channel, thread, p.RequestID)
+		h.forgetQuestion(channel, thread, p.Requester, p.RequestID)
 		if h.claim("question/" + channel + "/" + messageTS) {
 			note := ":information_source: This question was already answered."
 			_ = h.Slack.UpdateMessage(ctx, channel, messageTS, note, []slack.Block{
@@ -245,7 +249,7 @@ func (h *Handler) answer(ctx context.Context, channel, messageTS, thread string,
 	if !h.claim("question/" + channel + "/" + messageTS) {
 		return
 	}
-	h.forgetQuestion(channel, thread, p.RequestID)
+	h.forgetQuestion(channel, thread, p.Requester, p.RequestID)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, ":white_check_mark: Answered by <@%s>", by)
@@ -276,11 +280,11 @@ func (h *Handler) answer(ctx context.Context, channel, messageTS, thread string,
 	var stream func(a2a.Observer) (*a2a.Result, error)
 	if h.AnswerStream != nil {
 		stream = func(obs a2a.Observer) (*a2a.Result, error) {
-			return h.AnswerStream(ctx, h.userID(p.Requester), ans, obs)
+			return h.AnswerStream(ctx, h.runAs(p.Requester, p.Handoff), ans, obs)
 		}
 	}
 	res, stopped, err := h.resume(ctx, channel, thread, p.Agent, p.Requester, stream, func() (*a2a.Result, error) {
-		return h.Answer(ctx, h.userID(p.Requester), ans)
+		return h.Answer(ctx, h.runAs(p.Requester, p.Handoff), ans)
 	})
 	if err != nil {
 		h.Log.Error("question answer failed", "agent", p.Agent, "error", err)
@@ -288,7 +292,7 @@ func (h *Handler) answer(ctx context.Context, channel, messageTS, thread string,
 		return
 	}
 	if res.ContextID != "" && !p.Handoff {
-		h.remember(channel+"/"+thread, p.Agent, res.ContextID)
+		h.remember(h.sessionKey(channel, thread, p.Requester), p.Agent, res.ContextID)
 	}
 	if stopped != "" {
 		h.reply(ctx, channel, thread, stoppedNote(stopped), "")
@@ -297,10 +301,10 @@ func (h *Handler) answer(ctx context.Context, channel, messageTS, thread string,
 	h.present(ctx, channel, thread, p.Agent, p.Requester, res, p.Handoff)
 }
 
-func (h *Handler) forgetQuestion(channel, thread, requestID string) {
+func (h *Handler) forgetQuestion(channel, thread, requester, requestID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	key := channel + "/" + thread
+	key := h.sessionKey(channel, thread, requester)
 	if p, ok := h.questions[key]; ok && p.RequestID == requestID {
 		delete(h.questions, key)
 	}

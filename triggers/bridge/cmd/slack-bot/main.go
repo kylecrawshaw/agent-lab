@@ -107,9 +107,7 @@ func (s slackAPI) UpdateMessage(ctx context.Context, channel, ts, text string, b
 
 func (s slackAPI) ReplyTurn(ctx context.Context, channel, threadTS, text, as string, turn slackbot.Turn) error {
 	opts := []slack.MsgOption{slack.MsgOptionText(text, false), slack.MsgOptionTS(threadTS),
-		slack.MsgOptionMetadata(slack.SlackMetadata{EventType: slackbot.TurnEventType, EventPayload: map[string]any{
-			"agent": turn.Agent, "context_id": turn.ContextID,
-		}})}
+		slack.MsgOptionMetadata(slack.SlackMetadata{EventType: slackbot.TurnEventType, EventPayload: turnPayload(turn)})}
 	if as != "" {
 		opts = append(opts, slack.MsgOptionUsername(as))
 	}
@@ -117,36 +115,96 @@ func (s slackAPI) ReplyTurn(ctx context.Context, channel, threadTS, text, as str
 	return err
 }
 
-// ThreadTurn reads the thread, newest message first, for the bot's last Turn tag.
-func (s slackAPI) ThreadTurn(ctx context.Context, channel, threadTS string) (slackbot.Turn, bool, error) {
-	var newest *slackbot.Turn
+// turnPayload is a Turn as Slack message metadata. "user" is written only
+// when set (identity mode), so tags in the other modes stay as they were.
+func turnPayload(turn slackbot.Turn) map[string]any {
+	p := map[string]any{"agent": turn.Agent, "context_id": turn.ContextID}
+	if turn.User != "" {
+		p["user"] = turn.User
+	}
+	return p
+}
+
+// threadReplies reads a whole thread, oldest first, with message metadata.
+func (s slackAPI) threadReplies(ctx context.Context, channel, threadTS string) ([]slack.Message, error) {
+	var out []slack.Message
 	cursor := ""
 	for page := 0; page < 10; page++ {
 		msgs, more, next, err := s.api.GetConversationRepliesContext(ctx, &slack.GetConversationRepliesParameters{
 			ChannelID: channel, Timestamp: threadTS, Cursor: cursor, Limit: 200, IncludeAllMetadata: true,
 		})
 		if err != nil {
-			return slackbot.Turn{}, false, err
+			return nil, err
 		}
-		for _, m := range msgs { // oldest first: keep the last tag seen
-			if m.Metadata.EventType != slackbot.TurnEventType {
-				continue
-			}
-			agent, _ := m.Metadata.EventPayload["agent"].(string)
-			ctxID, _ := m.Metadata.EventPayload["context_id"].(string)
-			if agent != "" && ctxID != "" {
-				newest = &slackbot.Turn{Agent: agent, ContextID: ctxID}
-			}
-		}
+		out = append(out, msgs...)
 		if !more || next == "" {
 			break
 		}
 		cursor = next
 	}
-	if newest == nil {
-		return slackbot.Turn{}, false, nil
+	return out, nil
+}
+
+// ThreadTurn reads the thread for the bot's last Turn tag for user (anyone's
+// when user is empty), and whether the thread has any tag at all.
+func (s slackAPI) ThreadTurn(ctx context.Context, channel, threadTS, user string) (slackbot.Turn, bool, bool, error) {
+	msgs, err := s.threadReplies(ctx, channel, threadTS)
+	if err != nil {
+		return slackbot.Turn{}, false, false, err
 	}
-	return *newest, true, nil
+	turn, ok, tagged := newestTurn(msgs, user)
+	return turn, ok, tagged, nil
+}
+
+// newestTurn picks the last Turn tag for user out of a thread read oldest first.
+func newestTurn(msgs []slack.Message, user string) (slackbot.Turn, bool, bool) {
+	var newest *slackbot.Turn
+	tagged := false
+	for _, m := range msgs { // oldest first: keep the last tag seen
+		if m.Metadata.EventType != slackbot.TurnEventType {
+			continue
+		}
+		agent, _ := m.Metadata.EventPayload["agent"].(string)
+		ctxID, _ := m.Metadata.EventPayload["context_id"].(string)
+		owner, _ := m.Metadata.EventPayload["user"].(string)
+		if agent != "" {
+			tagged = true
+		}
+		if agent != "" && ctxID != "" && (user == "" || owner == user) {
+			newest = &slackbot.Turn{Agent: agent, ContextID: ctxID, User: owner}
+		}
+	}
+	if newest == nil {
+		return slackbot.Turn{}, false, tagged
+	}
+	return *newest, true, tagged
+}
+
+// ThreadText reads the last 30 messages of a thread, oldest first, for the
+// context a newcomer's Session starts with.
+func (s slackAPI) ThreadText(ctx context.Context, channel, threadTS string) ([]slackbot.ThreadMessage, error) {
+	msgs, err := s.threadReplies(ctx, channel, threadTS)
+	if err != nil {
+		return nil, err
+	}
+	return threadMessages(msgs), nil
+}
+
+func threadMessages(msgs []slack.Message) []slackbot.ThreadMessage {
+	if len(msgs) > 30 {
+		msgs = msgs[len(msgs)-30:]
+	}
+	out := make([]slackbot.ThreadMessage, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, slackbot.ThreadMessage{
+			TS: m.Timestamp, User: m.User, Text: m.Text,
+			Bot:    m.BotID != "" || m.SubType == "bot_message",
+			Name:   m.Username,
+			Blocks: len(m.Blocks.BlockSet) > 0,
+			Tagged: m.Metadata.EventType == slackbot.TurnEventType,
+		})
+	}
+	return out
 }
 
 func (s slackAPI) StartStream(ctx context.Context, channel, threadTS, recipient string, chunks []slack.StreamChunk) (string, error) {
@@ -180,9 +238,7 @@ func (s slackAPI) DeleteMessage(ctx context.Context, channel, ts string) error {
 
 func (s slackAPI) PostTurn(ctx context.Context, channel, text string, turn slackbot.Turn) (string, error) {
 	_, ts, err := s.api.PostMessageContext(ctx, channel, slack.MsgOptionText(text, false),
-		slack.MsgOptionMetadata(slack.SlackMetadata{EventType: slackbot.TurnEventType, EventPayload: map[string]any{
-			"agent": turn.Agent, "context_id": turn.ContextID,
-		}}))
+		slack.MsgOptionMetadata(slack.SlackMetadata{EventType: slackbot.TurnEventType, EventPayload: turnPayload(turn)}))
 	return ts, err
 }
 

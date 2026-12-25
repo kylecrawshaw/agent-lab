@@ -178,3 +178,48 @@ func TestThreadRecoveredFromItsHistory(t *testing.T) {
 		t.Errorf("calls = %d lookups = %d", len(fk.calls), fs.lookups)
 	}
 }
+
+// In identity mode Alice and Bob each have a run waiting on a typed question
+// in one thread. Each typed reply answers that person's own question, with
+// their own sign-in; Bob's question does not replace Alice's.
+func TestTypedRepliesAnswerEachPersonsOwnQuestion(t *testing.T) {
+	h, fs, fk, _, seen := identitySetup(t)
+	ctx := context.Background()
+	fk.state = a2atypes.TaskStateInputRequired
+	fk.approval = map[string]any{"type": "ask_user_request", "id": "ask-3",
+		"questions": []any{map[string]any{"question": "Which cost center?"}}}
+	fs.thread = map[string][]ThreadMessage{"CGEN/1.1": {{TS: "1.1", User: "UALICE", Text: "<@UBOT> book a flight"}}}
+	h.Handle(ctx, Inbound{Channel: "CGEN", User: "UALICE", Text: "<@UBOT> book a flight", TS: "1.1", Mention: true})
+	h.Handle(ctx, Inbound{Channel: "CGEN", User: "UBOB", Text: "<@UBOT> me too", TS: "1.2", ThreadTS: "1.1", Mention: true})
+	fk.mu.Lock()
+	paused := fk.paused
+	fk.mu.Unlock()
+	h.mu.Lock()
+	alice, aok := h.questions["CGEN/1.1/UALICE"]
+	bob, bok := h.questions["CGEN/1.1/UBOB"]
+	bob.MessageTS = "9.3" // the fake posts every form at 9.2
+	h.questions["CGEN/1.1/UBOB"] = bob
+	h.mu.Unlock()
+	if !aok || !bok || alice.Requester != "UALICE" || bob.Requester != "UBOB" {
+		t.Fatalf("pending questions: alice %v %+v, bob %v %+v", aok, alice, bok, bob)
+	}
+
+	answered := func(n int, who string) {
+		t.Helper()
+		last := fk.calls[len(fk.calls)-1].Message
+		payload, _ := last.Metadata[a2a.HITLExtensionURI].(map[string]any)
+		if len(fk.calls) != n || last.TaskID != "t" || payload["type"] != "ask_user_response" {
+			t.Fatalf("%s's reply was not sent as the answer: calls = %d, %#v", who, len(fk.calls), last)
+		}
+		if got := (*seen)[len(*seen)-1]; !strings.HasPrefix(got, strings.ToLower(who)+"@example.com|") {
+			t.Errorf("%s's answer was sent as %q", who, got)
+		}
+	}
+	h.Handle(ctx, Inbound{Channel: "CGEN", User: "UALICE", Text: "CC-1", TS: "1.3", ThreadTS: "1.1"})
+	answered(3, "Alice")
+	fk.mu.Lock()
+	fk.paused = paused // Bob's run is still waiting
+	fk.mu.Unlock()
+	h.Handle(ctx, Inbound{Channel: "CGEN", User: "UBOB", Text: "CC-2", TS: "1.4", ThreadTS: "1.1"})
+	answered(4, "Bob")
+}

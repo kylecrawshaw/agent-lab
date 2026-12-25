@@ -199,9 +199,10 @@ func isReset(text string) bool {
 	return resetWords[strings.ToLower(strings.Trim(strings.TrimSpace(text), ".!"))]
 }
 
-// reset makes the thread's next message start a new kagent Session with the
-// same agent, and tags the thread so a restart keeps it that way.
-func (h *Handler) reset(ctx context.Context, channel, thread string, known *thread) {
+// reset makes the thread's next message from user start a new kagent Session
+// with the same agent, and tags the thread so a restart keeps it that way. In
+// identity mode only user's own Session is reset.
+func (h *Handler) reset(ctx context.Context, channel, thread, user string, known *thread) {
 	if h.now == nil {
 		h.now = time.Now
 	}
@@ -212,10 +213,10 @@ func (h *Handler) reset(ctx context.Context, channel, thread string, known *thre
 	if ch, ok := h.Config.Channels[channel]; ok && known == nil {
 		agent = ch
 	}
-	h.remember(channel+"/"+thread, agent, "")
+	h.remember(h.sessionKey(channel, thread, user), agent, "")
 	_, name, _ := splitRef(agent)
 	msg := fmt.Sprintf(":sparkles: Starting fresh with `%s`. Your next message here starts a new conversation.", name)
-	if err := h.Slack.ReplyTurn(ctx, channel, thread, msg, "", Turn{Agent: agent}); err != nil {
+	if err := h.Slack.ReplyTurn(ctx, channel, thread, msg, "", Turn{Agent: agent, User: h.tagUser(user)}); err != nil {
 		h.Log.Error("post reply", "channel", channel, "error", err)
 	}
 }
@@ -265,12 +266,12 @@ func (h *Handler) StartWith(ctx context.Context, channel, user, agent string) {
 	}
 	_, name, _ := splitRef(agent)
 	text := fmt.Sprintf("<@%s> is talking to `%s`. Reply in this thread to ask it anything.", user, name)
-	ts, err := h.Slack.PostTurn(ctx, channel, text, Turn{Agent: agent})
+	ts, err := h.Slack.PostTurn(ctx, channel, text, Turn{Agent: agent, User: h.tagUser(user)})
 	if err != nil {
 		h.Log.Error("start thread", "channel", channel, "error", err)
 		return
 	}
-	h.remember(channel+"/"+ts, agent, "")
+	h.remember(h.sessionKey(channel, ts, user), agent, "")
 }
 
 // Follower watches a task someone else started (normally (*a2a.Client).Follow).

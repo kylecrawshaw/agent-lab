@@ -176,3 +176,74 @@ func TestIdentityEventsHandler(t *testing.T) {
 		t.Errorf("no token configured: %d", resp.StatusCode)
 	}
 }
+
+func tagged(user, ts, agent, ctxID, owner string) slack.Message {
+	m := slack.Message{}
+	m.User, m.Timestamp = user, ts
+	payload := map[string]any{"agent": agent, "context_id": ctxID}
+	if owner != "" {
+		payload["user"] = owner
+	}
+	m.Metadata = slack.SlackMetadata{EventType: slackbot.TurnEventType, EventPayload: payload}
+	return m
+}
+
+func TestNewestTurnPerPerson(t *testing.T) {
+	msgs := []slack.Message{
+		{Msg: slack.Msg{User: "UALICE", Text: "question", Timestamp: "1"}},
+		tagged("UBOT", "2", "kagent/concierge", "ctx-a", "UALICE"),
+		tagged("UBOT", "3", "kagent/concierge", "ctx-b", "UBOB"),
+		tagged("UBOT", "4", "kagent/concierge", "ctx-a2", "UALICE"),
+	}
+	if turn, ok, any := newestTurn(msgs, "UALICE"); !ok || !any || turn.ContextID != "ctx-a2" || turn.User != "UALICE" {
+		t.Errorf("Alice: %+v %v %v", turn, ok, any)
+	}
+	if turn, ok, _ := newestTurn(msgs, "UBOB"); !ok || turn.ContextID != "ctx-b" {
+		t.Errorf("Bob: %+v %v", turn, ok)
+	}
+	if _, ok, any := newestTurn(msgs, "UCAROL"); ok || !any {
+		t.Errorf("Carol has no tag, but the thread has some: %v %v", ok, any)
+	}
+	// No user: the newest tag of anyone, as before identity mode.
+	if turn, ok, _ := newestTurn(msgs, ""); !ok || turn.ContextID != "ctx-a2" {
+		t.Errorf("anyone: %+v %v", turn, ok)
+	}
+	if _, ok, any := newestTurn(msgs[:1], "UALICE"); ok || any {
+		t.Error("a thread without tags")
+	}
+}
+
+func TestTurnPayload(t *testing.T) {
+	// Without a user the tag is exactly what it was before identity mode.
+	if got := turnPayload(slackbot.Turn{Agent: "kagent/concierge", ContextID: "c1"}); len(got) != 2 || got["agent"] != "kagent/concierge" || got["context_id"] != "c1" {
+		t.Errorf("shared payload = %v", got)
+	}
+	if got := turnPayload(slackbot.Turn{Agent: "kagent/concierge", ContextID: "c1", User: "U1"}); got["user"] != "U1" {
+		t.Errorf("identity payload = %v", got)
+	}
+}
+
+func TestThreadMessages(t *testing.T) {
+	bot := slack.Message{Msg: slack.Msg{BotID: "B1", Username: "concierge", Text: "answer", Timestamp: "2"}}
+	card := slack.Message{Msg: slack.Msg{BotID: "B1", Text: "Approval needed", Timestamp: "3",
+		Blocks: slack.Blocks{BlockSet: []slack.Block{slack.NewDividerBlock()}}}}
+	var msgs []slack.Message
+	for i := 0; i < 35; i++ {
+		msgs = append(msgs, slack.Message{Msg: slack.Msg{User: "UALICE", Text: "q", Timestamp: "1"}})
+	}
+	msgs = append(msgs, bot, card, tagged("UBOT", "4", "kagent/concierge", "c", ""))
+	out := threadMessages(msgs)
+	if len(out) != 30 {
+		t.Fatalf("messages = %d, want the last 30", len(out))
+	}
+	n := len(out)
+	if b := out[n-3]; !b.Bot || b.Name != "concierge" || b.Blocks || b.Tagged {
+		t.Errorf("bot answer = %+v", b)
+	}
+	if c := out[n-2]; !c.Bot || !c.Blocks {
+		t.Errorf("card = %+v", c)
+	}
+	if !out[n-1].Tagged || out[0].Bot || out[0].User != "UALICE" {
+		t.Errorf("first/last = %+v / %+v", out[0], out[n-1])
+	}
+}

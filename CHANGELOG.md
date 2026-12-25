@@ -48,5 +48,6 @@ tagged yet, so everything below is unreleased.
   (`KAGENT_REPLAY_WAIT_EXPIRED`).
 - `triggers/slack/deploy` manifests moved to `triggers/slack/deploy/base/` so the identity overlay can build on them; `kubectl kustomize triggers/slack/deploy` renders the same objects as before. The bot takes `--config-overlay` to lay a second file over `slack.yaml`.
 - Slack app manifest: bot scopes `users:read` and `users:read.email`. Run `make slack-app` and reinstall the app once.
+- Slack bot (identity mode): one kagent Session per thread and person. Answers are tagged with the person, each person recovers their own Session after a restart, `new` resets only the caller's, and someone joining another person's thread gets a Session of their own with the thread's agent (the newest Session of anyone in it), starting with the thread so far (30 messages, 6,000 characters) and a notice. Shared and perSlackUser modes are unchanged.
 
 [Unreleased]: https://github.com/kylecrawshaw/agent-lab/commits/main

@@ -3,7 +3,8 @@
 // It runs over Socket Mode, so it needs no public URL: the bot opens an
 // outbound WebSocket to Slack, which is what makes it usable from a laptop
 // running minikube. Each Slack thread maps to one kagent Session, so a
-// follow-up in the thread continues the same conversation.
+// follow-up in the thread continues the same conversation (in identity mode,
+// each person in a thread has their own Session).
 package slackbot
 
 import (

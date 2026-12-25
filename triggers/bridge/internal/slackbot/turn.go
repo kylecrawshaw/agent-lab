@@ -226,10 +226,10 @@ func (h *Handler) runRetry(ctx context.Context, in Inbound, thread, agent, text 
 	if !h.begin(key, agent, in.User, &in, text) {
 		return
 	}
-	h.turn(ctx, in, thread, agent, text, h.thread(key))
+	h.turn(ctx, in, thread, agent, text, h.thread(h.sessionKey(in.Channel, thread, in.User)))
 	for _, q := range h.end(key) {
 		h.react(ctx, q.in, "hourglass_flowing_sand", false)
-		h.process(ctx, q.in, q.text, h.thread(key))
+		h.process(ctx, q.in, q.text, h.thread(h.sessionKey(q.in.Channel, thread, q.in.User)))
 	}
 }
 
@@ -245,7 +245,7 @@ func (h *Handler) resume(ctx context.Context, channel, thread, agent, requester 
 		}
 		for _, q := range h.end(key) {
 			h.react(ctx, q.in, "hourglass_flowing_sand", false)
-			go h.process(context.WithoutCancel(ctx), q.in, q.text, h.thread(key))
+			go h.process(context.WithoutCancel(ctx), q.in, q.text, h.thread(h.sessionKey(q.in.Channel, thread, q.in.User)))
 		}
 	}()
 	if stream == nil {
