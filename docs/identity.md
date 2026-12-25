@@ -432,6 +432,127 @@ afterwards.
 - In-cluster JWKS:
   `kubectl --context agent-lab -n keycloak run curl --rm -it --image=curlimages/curl -- -s http://keycloak.keycloak.svc.cluster.local:8080/realms/acme/protocol/openid-connect/certs`.
 
+## Linear as the person
+
+With `LINEAR_PER_USER=1` beside `LAB_IDENTITY` in `.env`, the Linear
+connector stops using the shared `LINEAR_API_KEY`: each person connects their
+own Linear account once, and `project-coordinator` sees only what that
+person can see in Linear. No `LINEAR_API_KEY` is needed; if one is still in
+`.env`, `hack/secrets.sh` says it is not used and removes `kagent/mcp-linear`.
+
+```bash
+echo 'LINEAR_PER_USER=1' >> .env     # with LAB_IDENTITY=demo or locked
+tilt up                              # connector-linear now waits for access-broker
+kubectl --context agent-lab -n kagent get remotemcpserver linear \
+  -o jsonpath='{.spec.url}{"\n"}{.spec.tokenPassthrough}{"\n"}'
+# http://access-broker.access-broker.svc.cluster.local:8080/mcp/linear
+# true
+```
+
+**What happens to a request.**
+
+1. kagent calls the `linear` RemoteMCPServer with the asking person's
+   Keycloak token (`tokenPassthrough`, from the component
+   `agents/connectors/linear/identity`). The server is the access broker's
+   MCP gateway, `/mcp/linear`.
+2. The gateway checks the token (signature, issuer, audience
+   `access-broker`, expiry) and looks up that person's Linear token in its
+   vault, refreshing it when it has expired.
+3. It calls Linear's read-only MCP endpoint with the person's Linear token and
+   returns Linear's answer unchanged.
+4. A person who has not connected Linear still gets the tool list; a tool
+   call answers `Linear isn't connected for <email>` and the broker records
+   the miss. The bot then offers that person Connect Linear.
+
+**Connect, in Slack.** Ask `projects: which of my issues are late?`. Bob, not
+connected yet, gets an answer that says Linear isn't connected, and an
+only-you **Connect Linear** button. It opens a broker page that says which
+Acme account is being linked (`Connect Linear for bob@...`); Continue goes to
+Linear, he approves, and the page says Linear is connected. Back in Slack a
+**Run again** button repeats the question in the same thread, now with his
+issues. `/agents connect linear` gives the button before asking anything, and
+`/agents connections` shows what is connected, with Disconnect and Sign out.
+
+**Connect, by hand.** `hack/broker.sh connect-link <Slack user ID> linear`
+prints the same link (the Slack member ID is under the person's profile, the
+three dots, Copy member ID). `hack/broker.sh connections <Slack user ID>`
+shows the result.
+
+**Look at what the broker holds.** `access-broker inspect connections` lists
+every connection (email, Slack user, vendor, scopes, when) and never a token:
+
+```bash
+kubectl --context agent-lab -n access-broker exec deploy/access-broker -- /access-broker inspect connections
+```
+
+**Linear's tool list.** The gateway answers `tools/list` from a stored
+catalog, so a person who has not connected yet still gets the tool list. It
+starts from the seed built into the broker,
+`platform/access-broker/internal/vendors/linear/catalog.json`, which is
+written by hand until someone captures Linear's own list; the first connected
+session then stores Linear's real list over it. To capture that list as a
+person who has connected Linear, and commit it as the new seed:
+
+```bash
+sub="$(hack/broker.sh token <Slack user ID> | jq -r .subject)"   # a person who has connected Linear
+kubectl --context agent-lab -n access-broker exec deploy/access-broker -- \
+  /access-broker catalog refresh linear --as "${sub}" --print \
+  >platform/access-broker/internal/vendors/linear/catalog.json
+bats test/hack/linear.bats    # each tool project-coordinator names is still in the catalog
+```
+
+Without `--print` it only stores the list in the broker. If `linear.bats`
+then names a tool that is not in the catalog, Linear renamed or dropped it:
+the tool list in `agents/connectors/linear/identity/kustomization.yaml` must
+match the catalog, because kagent's discovery is off for this server and the
+agent asks for its tools by name.
+
+**The demo.** With Bob connected and Alice not, `make demo-identity` also
+asks `project-coordinator` the same Linear question as both, and fails
+unless Bob's answer quotes issue identifiers and Alice is told her account
+isn't connected (`DEMO_LINEAR=0` skips it).
+
+**If Linear refuses the broker's client.** The broker registers its own OAuth
+client with Linear the first time someone connects. If Linear refuses that
+registration, make an OAuth application in Linear with the redirect URI
+`http://localhost:8093/connect/linear/callback`, put
+`LINEAR_OAUTH_CLIENT_ID` and `LINEAR_OAUTH_CLIENT_SECRET` in `.env`, and run
+`make secrets && tilt trigger access-broker`. With such an app the broker
+uses Linear's own OAuth endpoints (`https://linear.app/oauth/authorize`,
+`https://api.linear.app/oauth/token` and `.../revoke`) instead of the MCP
+server's; `LINEAR_OAUTH_AUTHORIZE_URL`, `LINEAR_OAUTH_TOKEN_URL` and
+`LINEAR_OAUTH_REVOKE_URL` in `.env` override them, and `hack/secrets.sh`
+copies each only when it is set.
+
+**Offboarding: what removes a person's Linear token.**
+
+| Action | Company sign-in | Linear token |
+|---|---|---|
+| Disconnect in `/agents connections` | kept | revoked at Linear where it supports that, then deleted |
+| Revoking the app in Linear's settings | kept | deleted at the next call, when Linear refuses it; the person sees Connect again |
+| `/agents signout` | ended | every vendor token deleted |
+| Disabling the person in Keycloak | ends at the next refresh; they are asked to sign in | kept, but unusable once their last access token expires (15 minutes at most) |
+| `make nuke`, or losing `VAULT_KEY` | gone | gone; everyone signs in and connects again |
+
+An ordinary sign-in expiry never deletes vendor tokens, so a person who signs
+in again does not have to reconnect Linear.
+
+**Deliberately not built yet.** Each has a trigger in
+[roadmap.md](roadmap.md#per-person-identity-later).
+
+- Stripe and GitHub as the person. `coder` keeps its own GitHub token: the
+  Claude harness does not support token passthrough.
+- Connect by pause and resume (kagent 1.1.0's URL elicitation) instead of the
+  Run again button.
+- Token exchange with agentgateway: one token is valid at kagent, company-kb
+  and the broker for its 15 minutes.
+- An admin page and audit dashboard for connections.
+- Writes to Linear. The connector uses Linear's read-only endpoint and scope
+  `read`.
+- Linear for runs with no person: webhook and Kubernetes Event runs, and
+  `make invoke` without `INVOKE_AS`, carry no token, so they get no Linear
+  tools in this mode.
+
 ## Moving from demo to locked
 
 `LAB_IDENTITY=locked` adds a NetworkPolicy around the kagent controller, the

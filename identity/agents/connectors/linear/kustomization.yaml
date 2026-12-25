@@ -1,0 +1,8 @@
+# agents/connectors/linear with its per-person component (identity/README.md):
+# the Linear connector through the access broker, as the person asking.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../agents/connectors/linear
+components:
+  - ../../../../agents/connectors/linear/identity

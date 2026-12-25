@@ -373,3 +373,49 @@ On any of them, `hack/netpol-check.sh` confirms enforcement before you rely
 on it. Standard NetworkPolicy cannot match hostnames or URL paths. That is
 fine here: it only guards who reaches the controller, the UI and company-kb,
 and Substrate's egress policy already limits where agents go.
+
+## Per-person vendor tokens
+
+With `LINEAR_PER_USER` (see [identity.md](identity.md#linear-as-the-person)),
+each person's Linear tokens are held by the access broker, and nothing else in
+the lab holds a Linear credential: `hack/secrets.sh` removes the shared
+`kagent/mcp-linear` Secret in that mode.
+
+- **Where they live.** In the broker's SQLite file
+  (`/var/lib/access-broker/broker.db` on the `access-broker-data` volume),
+  table `vendor_tokens`: one row per person and vendor with the access token,
+  the refresh token, the scopes and the expiry. The broker's own Linear OAuth
+  client (registered once, or the hand-made one from
+  `LINEAR_OAUTH_CLIENT_ID`/`LINEAR_OAUTH_CLIENT_SECRET`) is in
+  `oauth_clients`.
+- **How they are encrypted.** Every token and client secret column holds a
+  random nonce and an AES-256-GCM ciphertext under `VAULT_KEY`, with the
+  table, column and row key as additional data, so a ciphertext copied to
+  another person's row does not decrypt. In memory the broker keeps tokens in
+  a type that prints `[redacted]`, and its logs carry no token values.
+- **Who can read the key.** `VAULT_KEY` is generated once by
+  `hack/secrets.sh` into Secret `access-broker/access-broker`, which only the
+  broker mounts. Anyone who can read Secrets in the `access-broker`
+  namespace, or exec into the broker pod, can decrypt every stored token;
+  on minikube that is whoever has kubectl access. Losing the key (for
+  example `make nuke`) means everyone connects again.
+- **What the agent runtime sees.** The asking person's Keycloak access token,
+  which kagent passes to the broker's gateway as it does to company-kb. A
+  compromised runtime could replay it to the gateway, and so read that
+  person's Linear through the read-only endpoint, until it expires (15
+  minutes). It never sees a Linear token, a refresh token, or another
+  person's token: the gateway makes the Linear call itself. Tool results,
+  which are Linear data, do reach the model, as with the shared key.
+- **What the gateway checks.** Each call's token: signature against
+  Keycloak's keys, issuer, audience `access-broker`, expiry. A call without a
+  valid token gets HTTP 401 and never touches the vault.
+- **When they are deleted.** On Disconnect, on Sign out (every vendor), and
+  when Linear refuses a token (HTTP 401 or `invalid_grant`). A failed company
+  sign-in refresh clears only the company refresh token.
+- **Scope.** Linear's read-only MCP endpoint and OAuth scope `read`, so the
+  stored tokens cannot change anything in Linear.
+
+None of this was run against Linear while building it; the scopes, the
+refresh behaviour and dynamic client registration are Linear's and are
+checked on the first real connect.
+

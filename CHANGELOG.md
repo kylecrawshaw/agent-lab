@@ -81,6 +81,16 @@ tagged yet, so everything below is unreleased.
 - `access-broker` MCP gateway at `/mcp/{vendor}` (step 3, behind `LAB_IDENTITY`). Agents call Linear's tools with the person's company JWT, which is checked for issuer, the `access-broker` audience and expiry. The broker then calls Linear with that person's own Linear token. Tools are listed from a catalog: a seed is embedded, and the catalog is refreshed from Linear at most hourly. People who have not connected still see the tools. Their calls return a clear "isn't connected" tool error, which is recorded so the bot can offer Connect (`POST /v1/users/{team}/{user}/missing/claim`). When Linear answers 401, the person's Linear tokens are removed. `access-broker catalog refresh linear --as <subject> [--print]` captures Linear's live tool list.
 - Slack bot (identity mode, step 3): after an answer, the bot asks the access broker which vendors the person's tool calls needed but had not connected (`POST /v1/users/{team}/{user}/missing/claim`) and offers an only-you **Connect Linear** button. Once the broker reports `vendor_connected` (confirmed through `GET .../connections`), the person gets **Run again**, which asks the same question in the same thread and Session with a new message ID. Run again offers last an hour. After an approval or an answer resumes a run, the requester gets the same offer with Connect only.
 - Slack bot (identity mode): `/agents connections` shows a person's sign-in and each vendor with Connect or Disconnect, plus Sign out (with a confirm dialog; it also disconnects every vendor); `/agents connect linear` connects Linear before asking; `/agents signout` signs out and forgets the person's held messages and thread Sessions. An unknown subcommand shows usage, and `/agents` alone still opens the agent menu. Without `LAB_IDENTITY`, `/agents` with any text opens the agent menu, as before.
+- Linear as the person (`LINEAR_PER_USER=1` with `LAB_IDENTITY`): the Linear
+  connector calls the access broker's MCP gateway with the asking person's
+  token (component `agents/connectors/linear/identity`, rendered by
+  `identity/agents/connectors/linear`), and the broker calls Linear with that
+  person's own Linear token. `hack/secrets.sh` removes the shared
+  `kagent/mcp-linear` Secret in that mode even if `LINEAR_API_KEY` is still
+  in `.env`. `make demo-identity` gains a Linear section (Bob connected,
+  Alice not). See `docs/identity.md` (walkthrough and offboarding) and
+  `docs/security.md` (per-person vendor tokens); the later items are in
+  `docs/roadmap.md`.
 
 ### Changed
 - GitHub Actions are pinned to commit SHAs.
