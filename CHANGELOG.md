@@ -30,6 +30,7 @@ tagged yet, so everything below is unreleased.
   Keycloak admin and access-broker keys once. Off by default: with the flag
   unset nothing changes. See `docs/identity.md`.
 - `company-kb` can restrict handbook pages to groups (`groups: [people-ops]` front matter) and, with `--oidc-issuer`, `--oidc-jwks-url` and `--oidc-audience`, checks the caller's bearer JWT (RS256, `iss`, `aud`, `exp`) and shows each caller only the pages their `groups` claim allows. Off by default: without the flags every caller is anonymous and sees only unrestricted pages.
+- `access-broker` (`platform/access-broker`, behind `LAB_IDENTITY`): Slack people sign in to the lab's Keycloak through a single-use link, their refresh token is kept encrypted in SQLite, and the Slack bot gets short access tokens for them from `POST /v1/token` (bearer `BROKER_BOT_TOKEN`). No token is ever logged.
 
 ### Changed
 - GitHub Actions are pinned to commit SHAs.

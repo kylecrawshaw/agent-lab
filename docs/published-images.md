@@ -1,7 +1,8 @@
 # Published images
 
-`.github/workflows/images.yaml` builds `company-kb`, `design-studio` and
-`trigger-bridge` (also used by the slack-bot) and publishes them to GHCR as
+`.github/workflows/images.yaml` builds `company-kb`, `design-studio`,
+`trigger-bridge` (also used by the slack-bot) and `access-broker` (per-person
+identity, [identity.md](identity.md)) and publishes them to GHCR as
 `ghcr.io/kylecrawshaw/agent-lab/<image>`:
 
 - every push to `main` is tagged `sha-<short sha>`;
@@ -28,5 +29,5 @@ images:
 ```
 
 The same works for `triggers/bridge/deploy` and `triggers/slack/deploy` with
-`trigger-bridge`. After the first publish, set each package's visibility to
+`trigger-bridge`, and for `platform/access-broker/deploy` with `access-broker`. After the first publish, set each package's visibility to
 public in the GitHub package settings if clusters should pull without a secret.
