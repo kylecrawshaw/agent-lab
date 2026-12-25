@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -102,6 +103,27 @@ func (s slackAPI) UserEmail(ctx context.Context, user string) (string, error) {
 		return "", fmt.Errorf("no email on the Slack profile of %s", user)
 	}
 	return u.Profile.Email, nil
+}
+
+// ReplaceEphemeral replaces an only-you message through the response_url of
+// a click on it, which is the only way to change one.
+func (s slackAPI) ReplaceEphemeral(ctx context.Context, responseURL, text string, blocks []slack.Block) error {
+	if slackResponseURL(responseURL) == "" {
+		return errors.New("not a Slack response URL")
+	}
+	return slack.PostWebhookContext(ctx, responseURL, &slack.WebhookMessage{
+		Text: text, Blocks: &slack.Blocks{BlockSet: blocks}, ResponseType: slack.ResponseTypeEphemeral, ReplaceOriginal: true,
+	})
+}
+
+// slackResponseURL keeps a click's response_url only when it is Slack's own
+// (https://hooks.slack.com/...), so nothing else is ever posted to.
+func slackResponseURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host != "hooks.slack.com" {
+		return ""
+	}
+	return raw
 }
 
 func (s slackAPI) UpdateMessage(ctx context.Context, channel, ts, text string, blocks []slack.Block) error {
@@ -667,6 +689,19 @@ func (b brokerIdentity) SignInLink(ctx context.Context, slackUser, email, ref st
 	return l.URL, err
 }
 
+func (b brokerIdentity) ClaimMissing(ctx context.Context, slackUser string, since time.Time) ([]string, error) {
+	return b.broker.ClaimMissing(ctx, b.team, slackUser, since)
+}
+
+func (b brokerIdentity) ConnectLink(ctx context.Context, slackUser, vendor, ref string) (string, error) {
+	l, err := b.broker.ConnectLink(ctx, b.team, slackUser, vendor, ref)
+	return l.URL, err
+}
+
+func (b brokerIdentity) Connections(ctx context.Context, slackUser string) (identity.Connections, error) {
+	return b.broker.Connections(ctx, b.team, slackUser)
+}
+
 // toStop reads Slack's agent_session_stopped event.
 func toStop(data any) (slackevents.AgentSessionStoppedEvent, bool) {
 	switch ev := data.(type) {
@@ -738,7 +773,8 @@ func toInbound(data any, botUserID string) (slackbot.Inbound, bool) {
 // buttons are the action IDs the handler acts on; other interactions (a
 // radio button picked before Submit, say) need nothing.
 var buttons = map[string]bool{slackbot.ActionApprove: true, slackbot.ActionReject: true, slackbot.ActionAnswer: true,
-	slackbot.ActionStop: true, slackbot.ActionRetry: true, slackbot.ActionDecideEach: true, slackbot.ActionShowArgs: true}
+	slackbot.ActionStop: true, slackbot.ActionRetry: true, slackbot.ActionDecideEach: true, slackbot.ActionShowArgs: true,
+	slackbot.ActionRerun: true}
 
 func inFiles(files []slack.File) []slackbot.InFile {
 	var out []slackbot.InFile
@@ -772,7 +808,7 @@ func toAction(cb slack.InteractionCallback) (slackbot.Action, bool) {
 			return slackbot.Action{}, false
 		}
 		return slackbot.Action{Channel: channel, MessageTS: ts, ThreadTS: thread, User: cb.User.ID, ActionID: a.ActionID, Value: a.Value,
-			Values: stateValues(cb.BlockActionState), TriggerID: cb.TriggerID}, true
+			Values: stateValues(cb.BlockActionState), TriggerID: cb.TriggerID, ResponseURL: slackResponseURL(cb.ResponseURL)}, true
 	}
 	return slackbot.Action{}, false
 }

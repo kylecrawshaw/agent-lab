@@ -22,6 +22,10 @@ const (
 const (
 	heldMessage = "message" // a message to route as if it had just arrived
 	heldRetry   = "retry"   // a Retry click: Agent and Text are already chosen
+	// heldRerun is a turn that ran without a vendor the person had not
+	// connected, kept for the Run again button (see connect.go). It does not
+	// wait on a sign-in: takeUser leaves it, and it is not counted in maxHeld.
+	heldRerun = "rerun"
 )
 
 // errTooManyHeld means the person already has maxHeld messages waiting.
@@ -32,7 +36,8 @@ type heldRecord struct {
 	In     Inbound   `json:"in"`
 	Text   string    `json:"text"`
 	Kind   string    `json:"kind"`
-	Agent  string    `json:"agent,omitempty"` // heldRetry only
+	Agent  string    `json:"agent,omitempty"`  // heldRetry and heldRerun
+	Vendor string    `json:"vendor,omitempty"` // heldRerun only
 	Posted time.Time `json:"posted"`
 	Seq    int64     `json:"seq"` // arrival order, for messages posted in the same instant
 }
@@ -123,14 +128,14 @@ func (s *HeldStore) put(ref string, rec heldRecord) error {
 			delete(m, k)
 			continue
 		}
-		if r.In.User == rec.In.User && now.Sub(r.Posted) <= heldTTL {
+		if r.In.User == rec.In.User && r.Kind != heldRerun && now.Sub(r.Posted) <= heldTTL {
 			waiting++
 		}
 		if r.Seq > seq {
 			seq = r.Seq
 		}
 	}
-	if waiting >= maxHeld {
+	if waiting >= maxHeld && rec.Kind != heldRerun {
 		return errTooManyHeld
 	}
 	if rec.Posted.IsZero() {
@@ -157,8 +162,43 @@ func (s *HeldStore) take(ref string) (heldRecord, bool, error) {
 	return r, true, s.save(m)
 }
 
-// takeUser removes every message held for slackUser and returns them in the
-// order they arrived: those still within heldTTL, and those that waited too long.
+// peek returns the record held under ref and leaves it in place.
+func (s *HeldStore) peek(ref string) (heldRecord, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.load()
+	if err != nil {
+		return heldRecord{}, false, err
+	}
+	r, ok := m[ref]
+	return r, ok, nil
+}
+
+// forgetUser removes every record of slackUser, Run again records included,
+// and returns how many there were (for a sign-out).
+func (s *HeldStore) forgetUser(slackUser string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.load()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for k, r := range m {
+		if r.In.User == slackUser {
+			delete(m, k)
+			n++
+		}
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, s.save(m)
+}
+
+// takeUser removes every message held for slackUser's sign-in and returns
+// them in the order they arrived: those still within heldTTL, and those that
+// waited too long. Run again records stay.
 func (s *HeldStore) takeUser(slackUser string) (fresh, expired []heldRecord, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -169,7 +209,7 @@ func (s *HeldStore) takeUser(slackUser string) (fresh, expired []heldRecord, err
 	now := s.clock()
 	var mine []heldRecord
 	for k, r := range m {
-		if r.In.User != slackUser {
+		if r.In.User != slackUser || r.Kind == heldRerun {
 			continue
 		}
 		mine = append(mine, r)

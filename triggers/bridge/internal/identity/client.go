@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -156,17 +157,135 @@ func (c *Client) SignOut(ctx context.Context, team, user string) error {
 	return c.do(ctx, "/v1/signout", person{SlackTeam: team, SlackUser: user}, http.StatusNoContent, nil)
 }
 
+// ErrUnknownVendor means the broker has no vendor by that name.
+var ErrUnknownVendor = errors.New("access broker: unknown vendor")
+
+// ConnectLink asks the broker for a single-use link that connects vendor
+// (for example "linear") for a signed-in person. ref is the bot's opaque
+// reference (at most 128 characters), sent back in the vendor_connected
+// event; empty means nothing waits on the connection. It returns
+// ErrNotSignedIn when the person has no sign-in, and ErrUnknownVendor.
+func (c *Client) ConnectLink(ctx context.Context, team, user, vendor, ref string) (Link, error) {
+	in := struct {
+		SlackTeam string `json:"slackTeam"`
+		SlackUser string `json:"slackUser"`
+		Vendor    string `json:"vendor"`
+		Ref       string `json:"ref,omitempty"`
+	}{team, user, vendor, ref}
+	var out struct {
+		URL       string    `json:"url"`
+		ExpiresAt time.Time `json:"expiresAt"`
+	}
+	if err := c.do(ctx, "/v1/connect-links", in, http.StatusCreated, &out); err != nil {
+		return Link{}, err
+	}
+	if out.URL == "" {
+		return Link{}, errors.New("access broker: connect link response without a url")
+	}
+	return Link{URL: out.URL, ExpiresAt: out.ExpiresAt}, nil
+}
+
+// ClaimMissing returns the vendors that the person's tool calls needed but
+// did not have since the given time, and has the broker mark them claimed,
+// so each one is offered once.
+func (c *Client) ClaimMissing(ctx context.Context, team, user string, since time.Time) ([]string, error) {
+	in := struct {
+		Since string `json:"since"`
+	}{since.UTC().Format(time.RFC3339)}
+	var out struct {
+		Vendors []string `json:"vendors"`
+	}
+	if err := c.do(ctx, userPath(team, user, "missing", "claim"), in, http.StatusOK, &out); err != nil {
+		return nil, err
+	}
+	return out.Vendors, nil
+}
+
+// Connections is what the broker knows of a person: whether they are signed
+// in, as whom, and each vendor they can connect. It never holds a token.
+type Connections struct {
+	SignedIn bool
+	Email    string
+	Vendors  []Connection
+}
+
+// Connection is one vendor in Connections.
+type Connection struct {
+	Vendor      string // the broker's name for it, as in /mcp/{vendor}
+	Name        string // as people see it, for example "Linear"
+	Connected   bool
+	ConnectedAt time.Time // zero when not connected
+	Scopes      []string
+}
+
+// Connections reads the person's sign-in and vendor connections. A person
+// the broker has never seen comes back as not signed in.
+func (c *Client) Connections(ctx context.Context, team, user string) (Connections, error) {
+	var out struct {
+		SignedIn bool   `json:"signedIn"`
+		Email    string `json:"email"`
+		Vendors  []struct {
+			Vendor      string   `json:"vendor"`
+			Name        string   `json:"name"`
+			Connected   bool     `json:"connected"`
+			ConnectedAt string   `json:"connectedAt"`
+			Scopes      []string `json:"scopes"`
+		} `json:"vendors"`
+	}
+	err := c.call(ctx, http.MethodGet, userPath(team, user, "connections"), nil, http.StatusOK, &out)
+	if _, ok := IsNotSignedIn(err); ok {
+		return Connections{}, nil
+	}
+	if err != nil {
+		return Connections{}, err
+	}
+	res := Connections{SignedIn: out.SignedIn, Email: out.Email}
+	for _, v := range out.Vendors {
+		conn := Connection{Vendor: v.Vendor, Name: v.Name, Connected: v.Connected, Scopes: v.Scopes}
+		if v.ConnectedAt != "" {
+			// A date the bot cannot read only loses the "since" in /agents connections.
+			conn.ConnectedAt, _ = time.Parse(time.RFC3339, v.ConnectedAt)
+		}
+		if conn.Name == "" {
+			conn.Name = conn.Vendor
+		}
+		res.Vendors = append(res.Vendors, conn)
+	}
+	return res, nil
+}
+
+// userPath is /v1/users/{team}/{user}/..., each segment escaped.
+func userPath(team, user string, rest ...string) string {
+	p := "/v1/users/" + url.PathEscape(team) + "/" + url.PathEscape(user)
+	for _, r := range rest {
+		p += "/" + url.PathEscape(r)
+	}
+	return p
+}
+
 // do posts body as JSON and decodes a want-status answer into out.
 func (c *Client) do(ctx context.Context, path string, body any, want int, out any) error {
-	raw, err := json.Marshal(body)
+	return c.call(ctx, http.MethodPost, path, body, want, out)
+}
+
+// call sends body (none when nil) as JSON with method and decodes a
+// want-status answer into out.
+func (c *Client) call(ctx context.Context, method, path string, body any, want int, out any) error {
+	var rd io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, rd)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+path, bytes.NewReader(raw))
-	if err != nil {
-		return err
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	if c.BotToken != "" {
 		req.Header.Set("Authorization", "Bearer "+c.BotToken)
@@ -202,6 +321,9 @@ func (c *Client) do(ctx context.Context, path string, body any, want int, out an
 	_ = json.Unmarshal(data, &e)
 	if resp.StatusCode == http.StatusNotFound && e.Error == "not_signed_in" {
 		return ErrNotSignedIn{Reason: e.Reason}
+	}
+	if resp.StatusCode == http.StatusNotFound && e.Error == "unknown_vendor" {
+		return ErrUnknownVendor
 	}
 	if e.Error != "" {
 		return fmt.Errorf("access broker %s: HTTP %d: %s", path, resp.StatusCode, e.Error)

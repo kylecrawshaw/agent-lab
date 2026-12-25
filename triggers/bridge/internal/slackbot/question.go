@@ -284,6 +284,9 @@ func (h *Handler) answer(ctx context.Context, channel, messageTS, thread string,
 		Answers:   answers,
 		Metadata:  map[string]any{"trigger": "slack", "slackChannel": channel, "slackUser": by},
 	}
+	started := h.now()
+	finish := h.startPersonRun(p.Requester)
+	defer finish()
 	var stream func(a2a.Observer) (*a2a.Result, error)
 	if h.AnswerStream != nil {
 		stream = func(obs a2a.Observer) (*a2a.Result, error) {
@@ -310,6 +313,8 @@ func (h *Handler) answer(ctx context.Context, channel, messageTS, thread string,
 		return
 	}
 	h.present(ctx, channel, thread, p.Agent, p.Requester, res, p.Handoff)
+	// Step 3: offer Connect for any vendor the resumed run needed but did not have.
+	h.offerResumedConnect(ctx, channel, thread, p.Requester, started, finish)
 }
 
 func (h *Handler) forgetQuestion(channel, thread, requester, requestID string) {
