@@ -321,6 +321,9 @@ func (h *Handler) HandleAction(ctx context.Context, a Action) {
 	case ActionRerun:
 		h.rerun(ctx, a)
 		return
+	case ActionDisconnect, ActionSignOut:
+		h.connectionsAction(ctx, a)
+		return
 	}
 	var p pending
 	if json.Unmarshal([]byte(a.Value), &p) != nil || p.TaskID == "" || len(p.ToolIDs) == 0 {

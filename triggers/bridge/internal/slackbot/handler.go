@@ -410,6 +410,9 @@ func (h *Handler) help() string {
 		fmt.Fprintf(&b, "• `%s:` → %s\n", a, h.Config.Aliases[a])
 	}
 	fmt.Fprintf(&b, "Anything else goes to %s. Reply in the thread to keep the conversation going.", h.Config.DefaultAgent)
+	if h.Identity != nil {
+		b.WriteString("\nThe agents answer as you, with your own access: `/agents connections` shows your sign-in and the accounts you connected, `/agents connect linear` connects one, and `/agents signout` signs you out.")
+	}
 	return b.String()
 }
 

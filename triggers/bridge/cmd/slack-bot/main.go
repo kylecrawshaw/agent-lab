@@ -529,8 +529,16 @@ func main() {
 					_ = sm.Ack(*evt.Request)
 					continue
 				}
-				// The reply is an ephemeral menu, sent as the ack.
-				_ = sm.Ack(*evt.Request, map[string]any{"response_type": "ephemeral", "blocks": h.AgentMenu()})
+				// The reply is ephemeral, sent as the ack: the agent menu, or
+				// for a subcommand the person's sign-in and connections. Those
+				// ask the broker, so they run off the event loop, within the
+				// 3 seconds Slack waits for an ack.
+				req := *evt.Request
+				go func() {
+					ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+					defer cancel()
+					_ = sm.Ack(req, map[string]any{"response_type": "ephemeral", "blocks": agentsCommand(ctx, h, cfg.UserIDMode == "identity", cmd.UserID, cmd.Text)})
+				}()
 			case socketmode.EventTypeEventsAPI:
 				// Ack first: Slack retries anything not acknowledged within 3 seconds.
 				if evt.Request != nil {
@@ -674,6 +682,13 @@ func identityEventsHandler(h identityEvents, token string) http.HandlerFunc {
 	}
 }
 
+// The broker client offers the vendor API too (step 3), and the Slack
+// client can replace an only-you message after a click on it.
+var (
+	_ slackbot.Vendors           = brokerIdentity{}
+	_ slackbot.EphemeralReplacer = slackAPI{}
+)
+
 // brokerIdentity is the access broker for one Slack workspace.
 type brokerIdentity struct {
 	broker *identity.Client
@@ -700,6 +715,45 @@ func (b brokerIdentity) ConnectLink(ctx context.Context, slackUser, vendor, ref 
 
 func (b brokerIdentity) Connections(ctx context.Context, slackUser string) (identity.Connections, error) {
 	return b.broker.Connections(ctx, b.team, slackUser)
+}
+
+func (b brokerIdentity) Disconnect(ctx context.Context, slackUser, vendor string) error {
+	return b.broker.Disconnect(ctx, b.team, slackUser, vendor)
+}
+
+func (b brokerIdentity) SignOut(ctx context.Context, slackUser string) error {
+	return b.broker.SignOut(ctx, b.team, slackUser)
+}
+
+// agentsHandler is the part of the handler /agents drives.
+type agentsHandler interface {
+	AgentMenu() []slack.Block
+	Connections(ctx context.Context, user string) []slack.Block
+	ConnectCommand(ctx context.Context, user, vendor string) []slack.Block
+	SignOutCommand(ctx context.Context, user string) []slack.Block
+}
+
+// agentsUsage is the answer to an /agents subcommand the bot does not know.
+const agentsUsage = "Usage: `/agents` to pick an agent, `/agents connections` to see your sign-in and connected accounts, " +
+	"`/agents connect linear` to connect an account, `/agents signout` to sign out."
+
+// agentsCommand is the reply to /agents with text: no text keeps the agent
+// menu; in identity mode connections, connect <vendor> and signout manage the
+// person's sign-in and vendor accounts. Outside identity mode any text gets
+// the agent menu, as before those subcommands existed.
+func agentsCommand(ctx context.Context, h agentsHandler, identityMode bool, user, text string) []slack.Block {
+	f := strings.Fields(strings.ToLower(text))
+	switch {
+	case len(f) == 0 || !identityMode:
+		return h.AgentMenu()
+	case len(f) == 1 && f[0] == "connections":
+		return h.Connections(ctx, user)
+	case len(f) == 2 && f[0] == "connect":
+		return h.ConnectCommand(ctx, user, f[1])
+	case len(f) == 1 && (f[0] == "signout" || f[0] == "sign-out"):
+		return h.SignOutCommand(ctx, user)
+	}
+	return []slack.Block{slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, agentsUsage, false, false), nil, nil)}
 }
 
 // toStop reads Slack's agent_session_stopped event.
@@ -774,7 +828,7 @@ func toInbound(data any, botUserID string) (slackbot.Inbound, bool) {
 // radio button picked before Submit, say) need nothing.
 var buttons = map[string]bool{slackbot.ActionApprove: true, slackbot.ActionReject: true, slackbot.ActionAnswer: true,
 	slackbot.ActionStop: true, slackbot.ActionRetry: true, slackbot.ActionDecideEach: true, slackbot.ActionShowArgs: true,
-	slackbot.ActionRerun: true}
+	slackbot.ActionRerun: true, slackbot.ActionDisconnect: true, slackbot.ActionSignOut: true}
 
 func inFiles(files []slack.File) []slackbot.InFile {
 	var out []slackbot.InFile

@@ -254,6 +254,12 @@ func (c *Client) Connections(ctx context.Context, team, user string) (Connection
 	return res, nil
 }
 
+// Disconnect removes one vendor connection: the broker revokes the token at
+// the vendor when it can, then deletes it.
+func (c *Client) Disconnect(ctx context.Context, team, user, vendor string) error {
+	return c.call(ctx, http.MethodDelete, userPath(team, user, "connections", vendor), nil, http.StatusNoContent, nil)
+}
+
 // userPath is /v1/users/{team}/{user}/..., each segment escaped.
 func userPath(team, user string, rest ...string) string {
 	p := "/v1/users/" + url.PathEscape(team) + "/" + url.PathEscape(user)
