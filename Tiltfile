@@ -20,6 +20,8 @@
 #   secrets      Slack and connector keys from .env, as Kubernetes Secrets
 #   connector-*  Stripe, Linear and GitHub agents, when their key is in .env
 #   slack-bot    Slack -> agents over Socket Mode, when its tokens are in .env
+#   github-tunnel   temporary public URL for the bridge's GitHub port, when GITHUB_APP_ID
+#                   or GITHUB_WEBHOOK_SECRET is in .env (cloudflared quick tunnel)
 #   flaky-api    a crash-looping demo workload (start it by hand)
 #   try-*        buttons that send a prompt, a webhook or an alert
 
@@ -31,6 +33,7 @@ UI_PORT = os.getenv('KAGENT_UI_PORT', '8082')
 API_PORT = os.getenv('KAGENT_API_PORT', '8083')
 GRAFANA_PORT = os.getenv('GRAFANA_PORT', '3000')
 BRIDGE_PORT = os.getenv('BRIDGE_PORT', '8090')
+BRIDGE_GITHUB_PORT = os.getenv('BRIDGE_GITHUB_PORT', '8093')
 REGISTRY_PORT = os.getenv('REGISTRY_PORT', '5000')
 KB_PORT = os.getenv('COMPANY_KB_PORT', '8091')
 STUDIO_PORT = os.getenv('DESIGN_STUDIO_PORT', '8092')
@@ -310,11 +313,35 @@ k8s_resource(
         'trigger-bridge:clusterrolebinding',
         rules_cm + ':configmap',
     ],
-    port_forwards=['%s:8080' % BRIDGE_PORT],
-    resource_deps=['kagent'],
+    port_forwards=['%s:8080' % BRIDGE_PORT, '%s:8081' % BRIDGE_GITHUB_PORT],
+    # secrets first, so the github-webhook Secret is there when the pod mounts it.
+    resource_deps=['kagent', 'secrets'],
     links=[link('http://localhost:%s/webhooks' % BRIDGE_PORT, 'webhook rules')],
     labels=['triggers'],
 )
+
+# A temporary public URL (cloudflared quick tunnel, run on this machine) for the
+# bridge's GitHub port, which Tilt forwards to localhost:BRIDGE_GITHUB_PORT. The
+# URL changes on every start; with GITHUB_APP_ID set the GitHub App's webhook
+# follows it. See triggers/github/README.md.
+if ENV.get('GITHUB_APP_ID') or ENV.get('GITHUB_WEBHOOK_SECRET'):
+    local_resource(
+        'github-tunnel',
+        serve_cmd='hack/github-tunnel.sh',
+        deps=['hack/github-tunnel.sh'],
+        resource_deps=['trigger-bridge'],
+        labels=['triggers'],
+    )
+    local_resource(
+        'github-app-url',
+        cmd='hack/github-app-url.sh',
+        auto_init=False,
+        trigger_mode=TRIGGER_MODE_MANUAL,
+        resource_deps=['github-tunnel'],
+        labels=['triggers'],
+    )
+else:
+    print('github-tunnel: off (set GITHUB_APP_ID or GITHUB_WEBHOOK_SECRET in .env, see triggers/github/README.md)')
 
 # Slack -> agents over Socket Mode (no public URL needed). Runs only when both
 # tokens are in .env; see triggers/slack/README.md to create the Slack app.

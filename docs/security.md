@@ -60,6 +60,34 @@ Mitigations, none of which is applied by default:
   `http_config.authorization` block for this. Until someone writes it, treat
   the endpoints as open.
 
+## The GitHub listener is the one public endpoint
+
+`hack/github-tunnel.sh` (Tilt's `github-tunnel` resource, on only when
+`GITHUB_APP_ID` or `GITHUB_WEBHOOK_SECRET` is in `.env`) publishes the
+bridge's second port, 8081, at a random `trycloudflare.com` address through a
+Cloudflare quick tunnel running on your machine. That port serves only the GitHub routes in
+`internal/github/handler.go`, and each request there is authenticated before
+it is parsed or routed:
+
+- `POST /github/webhook` requires a valid `X-Hub-Signature-256` HMAC under the
+  App's webhook secret, and refuses everything when no secret is set. Each
+  delivery id runs once.
+- `POST /github/actions/{rule}` requires a GitHub Actions OIDC token for the
+  configured audience whose `repository` (and optionally ref, workflow,
+  environment, event, repository id) the rule allows. A rule cannot be loaded
+  without `allow.repositories`. Each token starts one run.
+
+The tunnel targets Tilt's port-forward of port 8081 alone, so the
+unauthenticated routes above are not reachable through it. The random address
+is not a secret; the checks above are the gate. The GitHub App's private key
+(`GITHUB_APP_PRIVATE_KEY_FILE`) is read only on your machine, by
+`hack/github-app-url.sh`, to update the App's webhook URL; it never goes into
+the cluster. What a
+caller that passes these checks can do is limited to the prompts the rules
+render; the payload text still reaches the agent, so treat issue and pull
+request text as untrusted input to the model, and keep `requireApproval` on
+write tools. Details: [triggers/github/README.md](../triggers/github/README.md).
+
 ## Who can approve a tool call
 
 Tools marked `requireApproval: true` (for example the coder's seven GitHub

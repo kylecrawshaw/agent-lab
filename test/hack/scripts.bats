@@ -162,3 +162,24 @@ run_kagent_install() {
   [ ! -e "${TMP}/helm.calls" ]
   [[ "$(cat "${TMP}/kagent.calls")" == *"install --provider OpenAI --dry-run --output-dir ${TMP}/plan"* ]]
 }
+
+@test "github-app-url.sh rejects an address that is not https://host" {
+  command -v curl >/dev/null && command -v jq >/dev/null && command -v openssl >/dev/null || skip "needs curl, jq and openssl"
+  run "${TMP}/hack/github-app-url.sh" "https://example.com/some/path"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"expected https://<host>"* ]]
+}
+
+@test "github-app-url.sh explains a missing App ID without calling GitHub" {
+  command -v curl >/dev/null && command -v jq >/dev/null && command -v openssl >/dev/null || skip "needs curl, jq and openssl"
+  run env -u GITHUB_APP_ID "${TMP}/hack/github-app-url.sh" "https://quiet-river-1234.trycloudflare.com"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"set GITHUB_APP_ID"* ]]
+}
+
+@test "github-app-url.sh needs a tunnel URL when none is given" {
+  command -v curl >/dev/null && command -v jq >/dev/null && command -v openssl >/dev/null || skip "needs curl, jq and openssl"
+  run "${TMP}/hack/github-app-url.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no tunnel URL"* ]]
+}

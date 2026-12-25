@@ -9,3 +9,5 @@ tilt_modules/
 /triggers/bridge/trigger-bridge
 /bin/
 *.log
+# Current quick-tunnel URL (hack/github-tunnel.sh)
+/.tunnel/

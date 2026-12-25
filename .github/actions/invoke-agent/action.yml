@@ -1,0 +1,97 @@
+# Start an agent-lab agent from a GitHub Actions job, signed in with the job's
+# own OIDC token: no secret is stored in the repository.
+#
+# The calling job needs `permissions: id-token: write`, and the bridge's rules
+# need a github.actions rule whose allow list names this repository (and,
+# ideally, its branch and workflow). Setup: triggers/github/README.md.
+#
+#   - uses: kylecrawshaw/agent-lab/.github/actions/invoke-agent@<commit sha>
+#     with:
+#       bridge-url: ${{ vars.AGENT_BRIDGE_URL }}
+#       rule: ci-failure
+#       body: '{"job": "test"}'
+name: Invoke agent-lab agent
+description: Calls an agent-lab trigger-bridge github.actions rule with this job's GitHub OIDC token.
+inputs:
+  bridge-url:
+    description: Public base URL of the bridge's GitHub listener (the tunnel URL), usually vars.AGENT_BRIDGE_URL
+    required: true
+  rule:
+    description: Name of the github.actions rule in the bridge's rules.yaml.
+    required: true
+  body:
+    description: Request body, usually JSON. The rule's prompt sees it as .Body (decoded) and .Raw.
+    required: false
+    default: "{}"
+  audience:
+    description: OIDC audience; must equal github.audience in the bridge's rules.yaml.
+    required: false
+    default: agent-lab-trigger-bridge
+  wait:
+    description: "'true' holds the step until the agent answers (up to 15 minutes) and sets the text output."
+    required: false
+    default: "false"
+outputs:
+  context-id:
+    description: kagent Session (A2A contextId) of the run.
+    value: ${{ steps.call.outputs.context-id }}
+  task-id:
+    description: A2A task id of the run.
+    value: ${{ steps.call.outputs.task-id }}
+  text:
+    description: The agent's final answer, when wait is 'true'.
+    value: ${{ steps.call.outputs.text }}
+runs:
+  using: composite
+  steps:
+    - id: call
+      shell: bash
+      # Inputs go through the environment, never into the script text.
+      env:
+        BRIDGE_URL: ${{ inputs.bridge-url }}
+        RULE: ${{ inputs.rule }}
+        BODY: ${{ inputs.body }}
+        AUDIENCE: ${{ inputs.audience }}
+        WAIT: ${{ inputs.wait }}
+      run: |
+        set -euo pipefail
+        if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+          echo "::error::No OIDC token available. Give the job 'permissions: id-token: write'."
+          exit 1
+        fi
+        if [[ ! "${RULE}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          echo "::error::rule must be a plain rule name"
+          exit 1
+        fi
+        if [[ "${BRIDGE_URL}" != https://* ]]; then
+          echo "::error::bridge-url must be https://"
+          exit 1
+        fi
+
+        aud="$(jq -rn --arg a "${AUDIENCE}" '$a|@uri')"
+        token="$(curl -sSf --max-time 30 \
+          -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+          "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${aud}" | jq -r .value)"
+        echo "::add-mask::${token}"
+
+        url="${BRIDGE_URL%/}/github/actions/${RULE}"
+        max=60
+        if [[ "${WAIT}" == "true" ]]; then
+          url+="?wait=true"
+          max=930
+        fi
+        resp="$(curl -sS --fail-with-body --max-time "${max}" \
+          -H "Authorization: Bearer ${token}" \
+          -H "Content-Type: application/json" \
+          --data-binary "${BODY}" \
+          "${url}")" || { echo "::error::bridge refused the call: ${resp:-no response}"; exit 1; }
+
+        jq '{contextId, taskId, state}' <<<"${resp}"
+        {
+          echo "context-id=$(jq -r '.contextId // empty' <<<"${resp}")"
+          echo "task-id=$(jq -r '.taskId // empty' <<<"${resp}")"
+          delim="EOF_$(openssl rand -hex 8)"
+          echo "text<<${delim}"
+          jq -r '.text // empty' <<<"${resp}"
+          echo "${delim}"
+        } >> "${GITHUB_OUTPUT}"

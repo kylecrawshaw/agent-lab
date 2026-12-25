@@ -3,6 +3,7 @@
 # from stdin, never put on a command line, and never written to the repo.
 #
 #   SLACK_BOT_TOKEN + SLACK_APP_TOKEN -> kagent-triggers/slack-bot
+#   GITHUB_WEBHOOK_SECRET (+ _PREVIOUS) -> kagent-triggers/github-webhook (GitHub App webhooks)
 #   STRIPE_API_KEY                    -> kagent/mcp-stripe   (Authorization: Bearer ...)
 #   LINEAR_API_KEY                    -> kagent/mcp-linear
 #   GITHUB_TOKEN                      -> kagent/mcp-github
@@ -13,7 +14,8 @@
 set -euo pipefail
 # Only .env counts: a GITHUB_TOKEN or Slack token that happens to be exported
 # in your shell should not end up in the cluster.
-unset SLACK_BOT_TOKEN SLACK_APP_TOKEN STRIPE_API_KEY LINEAR_API_KEY GITHUB_TOKEN
+unset SLACK_BOT_TOKEN SLACK_APP_TOKEN STRIPE_API_KEY LINEAR_API_KEY GITHUB_TOKEN \
+  GITHUB_WEBHOOK_SECRET GITHUB_WEBHOOK_SECRET_PREVIOUS
 source "$(dirname "$0")/lib.sh"
 need kubectl
 
@@ -45,6 +47,19 @@ if [[ -n "${SLACK_BOT_TOKEN:-}" && -n "${SLACK_APP_TOKEN:-}" ]]; then
   apply_secret kagent-triggers slack-bot "SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN}" "SLACK_APP_TOKEN=${SLACK_APP_TOKEN}"
 else
   drop_secret kagent-triggers slack-bot
+fi
+
+# trigger-bridge verifies GitHub App webhook signatures with this. It reads the
+# mounted files on each delivery, so a new secret needs no restart; keep the
+# old one in GITHUB_WEBHOOK_SECRET_PREVIOUS while GitHub switches over.
+if [[ -n "${GITHUB_WEBHOOK_SECRET:-}" ]]; then
+  github_webhook=("GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET}")
+  if [[ -n "${GITHUB_WEBHOOK_SECRET_PREVIOUS:-}" ]]; then
+    github_webhook+=("GITHUB_WEBHOOK_SECRET_PREVIOUS=${GITHUB_WEBHOOK_SECRET_PREVIOUS}")
+  fi
+  apply_secret kagent-triggers github-webhook "${github_webhook[@]}"
+else
+  drop_secret kagent-triggers github-webhook
 fi
 
 for pair in stripe:STRIPE_API_KEY linear:LINEAR_API_KEY github:GITHUB_TOKEN; do

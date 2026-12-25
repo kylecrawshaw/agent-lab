@@ -8,6 +8,12 @@ tagged yet, so everything below is unreleased.
 ## [Unreleased]
 
 ### Added
+- trigger-bridge GitHub input: GitHub App webhooks with HMAC signature checks
+  and replay protection, and GitHub Actions calls signed in with the job's
+  OIDC token, routed to agents by the `github:` rules. A temporary cloudflared
+  quick tunnel started by Tilt (`hack/github-tunnel.sh`), `make github-app-url`
+  to point the GitHub App's webhook at it, and an `invoke-agent` composite
+  action.
 - Open-collaboration files: `LICENSE` (Apache-2.0), `SECURITY.md`,
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`.
 - Issue forms, pull request template, `CODEOWNERS`, Dependabot configuration.

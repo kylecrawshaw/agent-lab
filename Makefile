@@ -75,6 +75,14 @@ skills-check: ## Fail if skills/ and agents/skills-library/skills-digest.yaml di
 slack-app: ## Create the Slack app with the Slack CLI (interactive); run again to push manifest changes
 	hack/slack-app.sh
 
+.PHONY: github-tunnel
+github-tunnel: ## Temporary public URL for the bridge's GitHub port (Tilt runs this when GITHUB_APP_ID is set)
+	hack/github-tunnel.sh
+
+.PHONY: github-app-url
+github-app-url: ## Point the GitHub App's webhook (and AGENT_BRIDGE_URL variables) at the current tunnel URL
+	hack/github-app-url.sh $(URL)
+
 .PHONY: secrets
 secrets: ## Copy Slack and connector keys from .env into Kubernetes Secrets
 	hack/secrets.sh

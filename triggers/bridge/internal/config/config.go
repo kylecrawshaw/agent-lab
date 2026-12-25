@@ -1,6 +1,7 @@
 // Package config loads the trigger-bridge rule file.
 //
-// The file maps inputs (Kubernetes Events, HTTP webhooks and timers) to kagent
+// The file maps inputs (Kubernetes Events, HTTP webhooks, timers, GitHub App
+// webhooks and GitHub Actions calls) to kagent
 // Agents and a Go text/template prompt. It is mounted from a ConfigMap, so editing
 // triggers/bridge/deploy/rules.yaml and letting Tilt re-apply it is the whole
 // workflow for adding a trigger.
@@ -32,6 +33,10 @@ type Config struct {
 	Events   []EventRule   `json:"events"`
 	Webhooks []WebhookRule `json:"webhooks"`
 	Polls    []PollRule    `json:"polls"`
+
+	// GitHub configures the public listener for GitHub App webhooks and
+	// GitHub Actions OIDC calls. See github.go.
+	GitHub GitHubConfig `json:"github"`
 }
 
 // AgentRef is "namespace/name".
@@ -184,6 +189,9 @@ func Parse(raw []byte) (*Config, error) {
 			return nil, err
 		}
 		r.tmpl = t
+	}
+	if err := c.GitHub.parse(); err != nil {
+		return nil, err
 	}
 	return &c, nil
 }
