@@ -6,8 +6,8 @@
 #   hack/ate.sh get actor <name> -a kagent -o yaml
 #   hack/ate.sh get workers                  # sandbox worker pods
 #
-# kubectl-ate is not installed by this repo: download v1.0.0 from the Agent
-# Substrate releases (kagent 1.0.2 runs Substrate 1.0.0).
+# kubectl-ate is not installed by this repo: download v1.1.0 from the Agent
+# Substrate releases (kagent 1.1.0 runs Substrate 1.1.0).
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 need kubectl kubectl-ate

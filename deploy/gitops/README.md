@@ -46,8 +46,7 @@ Why the split:
   `make gitops-up` instead of Grafana's default.
 - **No prompts on traces.** `platform/kagent/gitops-values.yaml` turns off
   `captureContent` on this cluster, so teammates in Grafana can't read
-  everyone's conversations, and drops the chart's `k8s-agent`, whose tools can
-  change the cluster. The dev cluster keeps both.
+  everyone's conversations. The dev cluster keeps recording them.
 
 ## How it fits together
 
@@ -200,7 +199,7 @@ lives.
   follows; it syncs within about three minutes (or press Refresh in the UI).
 - **Roll out new images:** CI publishes `sha-<short sha>` for every push to
   `main`. Bump `newTag` in [`overlays/images/kustomization.yaml`](overlays/images/kustomization.yaml).
-  Do this once right after this directory merges: the pinned `sha-7a015f8`
+  Do this once right after this directory merges: the pinned `sha-e0c75e6`
   predates the Slack bot's `KAGENT_UI_URL`, so until then its approval links
   say localhost.
 - **Change a skill:** `make skills`, commit the new digest, merge, then

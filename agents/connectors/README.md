@@ -91,7 +91,7 @@ yourself first, or an MCP proxy in the cluster that holds the OAuth session.
 
 ## Not tested here
 
-The manifests pass a server-side dry run against the kagent 1.0.2 CRDs. No
+The manifests pass a server-side dry run against the kagent 1.1.0 CRDs. No
 call to Stripe, Linear or GitHub was made while building this, so the tool
 names in each `tools` list come from the vendors' documentation and should be
 checked against `kubectl -n kagent get remotemcpserver <name> -o yaml`

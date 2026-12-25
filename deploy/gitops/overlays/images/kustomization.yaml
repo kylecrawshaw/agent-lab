@@ -11,10 +11,10 @@ kind: Component
 images:
   - name: company-kb
     newName: ghcr.io/kylecrawshaw/agent-lab/company-kb
-    newTag: sha-7a015f8
+    newTag: sha-e0c75e6
   - name: design-studio
     newName: ghcr.io/kylecrawshaw/agent-lab/design-studio
-    newTag: sha-7a015f8
+    newTag: sha-e0c75e6
   - name: trigger-bridge
     newName: ghcr.io/kylecrawshaw/agent-lab/trigger-bridge
-    newTag: sha-7a015f8
+    newTag: sha-e0c75e6

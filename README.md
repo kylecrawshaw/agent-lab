@@ -41,7 +41,7 @@ diagram is in [docs/architecture.md](docs/architecture.md).
 | kubectl | 1.37+ | |
 | [Helm](https://helm.sh/docs/intro/install/) | 3.x | the kagent CLI shells out to it |
 | [Tilt](https://docs.tilt.dev/install.html) | 0.33+ | written against 0.38 |
-| kagent CLI | **1.0.2** | `make kagent-cli` downloads the release binary into `./bin` and checks its SHA-256; the scripts use it first |
+| kagent CLI | **1.1.0** | `make kagent-cli` downloads the release binary into `./bin` and checks its SHA-256; the scripts use it first |
 | jq, curl | | used by the scripts |
 | Go | 1.27 | packs the skills library (Tilt runs it) and runs the tests; the images build in Docker |
 
@@ -252,7 +252,7 @@ What each piece shows:
 | Grafana, <http://localhost:3000> (no login) | Explore has three datasources. **Loki**: every container's logs, labelled `namespace`, `pod`, `container` and `app`, and Kubernetes Events under `{job="kubernetes-events"}`. **Prometheus**: container CPU and memory from cAdvisor and object state from kube-state-metrics (`kube_pod_container_status_restarts_total` and friends). **Tempo**: traces from the kagent controller (A2A gateway, sessions) and from each agent runtime: `chat` and `execute_tool` spans with GenAI attributes. `captureContent` is on, so prompts and model output are recorded on the spans. |
 | `kubectl -n kagent get agents,agenttemplates,harnesses,modelconfigs,remotemcpservers` | agent readiness, revisions and warnings in `.status` |
 | `kubectl -n kagent get workerpools` and `kubectl -n ate-system get pods` | Substrate's worker pool and control plane |
-| `hack/ate.sh get actors -a kagent` | Substrate's view: one actor per Session, its state (running or suspended) and snapshot. Needs the [`kubectl-ate`](https://github.com/kagent-dev/substrate) plugin v1.0.0. |
+| `hack/ate.sh get actors -a kagent` | Substrate's view: one actor per Session, its state (running or suspended) and snapshot. Needs the [`kubectl-ate`](https://github.com/kagent-dev/substrate) plugin v1.1.0. |
 | `kubectl -n kagent-triggers logs deploy/trigger-bridge` | which rule matched, which agent it called, the Session's contextId |
 | `kubectl -n kagent-triggers logs deploy/slack-bot` | each Slack message, the agent it went to and the Session's contextId |
 | `kubectl -n kagent get remotemcpservers -o wide` | each MCP server's status and the tools kagent discovered (`.status.discoveredTools`) |
@@ -286,6 +286,23 @@ make uninstall   # kagent uninstall --delete-worker-pools
 make stop        # stop minikube, keep its state
 make nuke        # delete the minikube profile
 ```
+
+### Upgrading from kagent 1.0.2
+
+The lab now pins kagent 1.1.0 and Agent Substrate 1.1.0, and crosses a kagent
+minor version on a fresh cluster:
+
+```bash
+git pull
+make kagent-cli  # the pinned 1.1.0 CLI into ./bin
+make nuke && make up
+```
+
+This loses what `make nuke` always loses (Sessions, Grafana data, generated
+Secrets). On a cluster that still runs 1.0.2, `hack/kagent-install.sh` stops
+and says so; `KAGENT_UPGRADE_IN_PLACE=1` lets it try a Helm upgrade in place
+instead, which is untested here (see
+[docs/troubleshooting.md](docs/troubleshooting.md)).
 
 The repo used to be called `inference`, and so was its minikube profile. If
 you made a cluster before the rename, remove it with `minikube delete -p inference`.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install or upgrade kagent and Agent Substrate with the pinned kagent CLI.
 #
-# `kagent install` is the documented local path for kagent 1.0. It installs six
+# `kagent install` is the documented local path for kagent 1.x. It installs six
 # Helm releases (kagent-crds, substrate-crds, substrate-podcert,
 # substrate-atelet, substrate, kagent), creates Substrate's CA and JWT pools,
 # and deploys a development PostgreSQL. Every step is an upgrade-or-install, so
@@ -21,6 +21,27 @@ fi
 current="$(kubectl config current-context 2>/dev/null || true)"
 [[ "${current}" == "${KUBE_CONTEXT}" ]] ||
   die "current kubectl context is '${current}', expected '${KUBE_CONTEXT}'. Run: kubectl config use-context ${KUBE_CONTEXT}"
+
+# The lab crosses a kagent minor version on a fresh cluster (see README.md).
+# Stop before `kagent install` would upgrade an older release in place, unless
+# KAGENT_UPGRADE_IN_PLACE=1 asks for exactly that.
+# A dry run changes nothing, so it skips the check.
+minor_of() { [[ "${1#v}" =~ ^([0-9]+)\.([0-9]+) ]] && echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"; }
+if [[ "${KAGENT_INSTALL_ARGS:-}" != *--dry-run* ]]; then
+  releases="$(helm --kube-context "${KUBE_CONTEXT}" -n "${KAGENT_NAMESPACE}" list -o json)" ||
+    die "could not list Helm releases in namespace ${KAGENT_NAMESPACE}"
+  chart="$(jq -r '.[] | select(.name == "kagent") | .chart' <<<"${releases}")"
+  installed="${chart#kagent-}"
+  if [[ -n "${installed}" ]] && read -r have_major have_minor < <(minor_of "${installed}") &&
+    read -r want_major want_minor < <(minor_of "${KAGENT_VERSION}") &&
+    ((have_major < want_major || (have_major == want_major && have_minor < want_minor))); then
+    if [[ "${KAGENT_UPGRADE_IN_PLACE:-}" == 1 ]]; then
+      warn "upgrading kagent ${installed} to ${KAGENT_VERSION} in place (KAGENT_UPGRADE_IN_PLACE=1); this path is untested, see docs/troubleshooting.md"
+    else
+      die "this cluster runs kagent ${installed}; the lab crosses a kagent minor version on a fresh cluster. Run: make nuke && make up (or set KAGENT_UPGRADE_IN_PLACE=1 to try a Helm upgrade in place)"
+    fi
+  fi
+fi
 
 key_var="$(provider_key_var "${MODEL_PROVIDER}")"
 if [[ -n "${key_var}" && -z "${!key_var:-}" ]]; then
@@ -68,8 +89,8 @@ VALUES
 fi
 
 # The shared GitOps cluster (deploy/gitops) layers platform/kagent/
-# gitops-values.yaml last: no prompts on traces and no built-in k8s-agent,
-# since teammates can read Grafana. The dev cluster is unchanged.
+# gitops-values.yaml last: no prompts on traces, since teammates can read
+# Grafana. The dev cluster is unchanged.
 if [[ "${LAB_TARGET:-dev}" == "gitops" ]]; then
   if [[ -z "${gen:-}" ]]; then
     gen="$(mktemp -d)"
