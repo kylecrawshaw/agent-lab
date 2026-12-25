@@ -364,3 +364,33 @@ func TestSeed(t *testing.T) {
 		t.Fatalf("seeded token not used: %v %v", a.Token.Reveal(), err)
 	}
 }
+
+// TestFailedSignInKeepsVendorTokens (reviewer M6): neither a refused nor an
+// expired company refresh touches the person's vendor connections. Only
+// POST /v1/signout and DELETE .../connections/{vendor} remove them; the
+// httpapi tests cover those two.
+func TestFailedSignInKeepsVendorTokens(t *testing.T) {
+	ctx := context.Background()
+	for name, breakIt := range map[string]func(*fixture){
+		"invalid_grant": func(fx *fixture) { fx.idp.err = idp.ErrGrantInvalid },
+		"past expiry":   func(fx *fixture) { fx.clock.Add(31 * 24 * time.Hour) },
+		"outage":        func(fx *fixture) { fx.idp.err = errors.New("idp: token endpoint: server_error (HTTP 500)") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := setup(t)
+			row := store.VendorTokens{Subject: "sub-alice", Vendor: "linear", AccessEnc: []byte("sealed-access"),
+				RefreshEnc: []byte("sealed-refresh"), Scopes: []string{"read"}}
+			if err := fx.st.PutVendorTokens(ctx, row); err != nil {
+				t.Fatal(err)
+			}
+			breakIt(fx)
+			if _, err := fx.svc.Token(ctx, "T1", "U1"); err == nil {
+				t.Fatal("want the company token to fail")
+			}
+			got, err := fx.st.GetVendorTokens(ctx, "sub-alice", "linear")
+			if err != nil || string(got.AccessEnc) != "sealed-access" || string(got.RefreshEnc) != "sealed-refresh" {
+				t.Fatalf("vendor tokens changed: %+v, %v", got, err)
+			}
+		})
+	}
+}

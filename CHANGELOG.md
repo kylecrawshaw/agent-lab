@@ -69,6 +69,15 @@ tagged yet, so everything below is unreleased.
   matches a pod. `make smoke-auth` also checks that an unsigned token sent
   from inside an agent's sandbox gets nothing from the controller. The same
   policies work on EKS and GKE; see `docs/security.md`.
+- `access-broker` vault and Connect pages (step 3, behind `LAB_IDENTITY`): a signed-in person connects their own Linear account from a single-use link (`POST /v1/connect-links`, `/connect/linear/start`, which names the account before leaving for Linear and binds the link to that browser with a cookie; Continue is a POST, and `/connect/linear/callback` refuses a browser that did not open the page). The broker registers itself once at Linear's MCP authorization server, registering again if Linear stops knowing that client (`invalid_client`), or uses a hand-made Linear OAuth app (`LINEAR_OAUTH_CLIENT_ID`/`LINEAR_OAUTH_CLIENT_SECRET`) with Linear's documented OAuth endpoints, overridable with `LINEAR_OAUTH_AUTHORIZE_URL`, `LINEAR_OAUTH_TOKEN_URL` and `LINEAR_OAUTH_REVOKE_URL`. Vendor tokens are stored encrypted and refreshed on demand. The bot can list (`GET /v1/users/{team}/{user}/connections`) and disconnect (`DELETE .../connections/{vendor}`) them. Vendor tokens are removed only on Disconnect, Sign out, or Linear refusing them, and never on an expired company sign-in. `access-broker inspect connections` lists connections without token values.
+- `hack/broker.sh connect-link|connections|token <slack-user-id> [vendor]`
+  calls the access broker's bot API by hand through its port-forward, with
+  `BROKER_BOT_TOKEN` read from the cluster and sent on stdin; `token` prints
+  the access token's claims, never the token. `hack/secrets.sh` copies an
+  optional hand-made Linear OAuth app (`LINEAR_OAUTH_CLIENT_ID`,
+  `LINEAR_OAUTH_CLIENT_SECRET` in `.env`, and `LINEAR_OAUTH_AUTHORIZE_URL`,
+  `LINEAR_OAUTH_TOKEN_URL`, `LINEAR_OAUTH_REVOKE_URL` when set) into the
+  broker's Secret, and `.env.example` documents them and `LINEAR_PER_USER`.
 
 ### Changed
 - GitHub Actions are pinned to commit SHAs.

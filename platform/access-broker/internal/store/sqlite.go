@@ -163,9 +163,13 @@ func (s *SQLite) UpsertUser(ctx context.Context, u User) error {
 	return tx.Commit()
 }
 
-// unbindLocked deletes a signed-out subject's row inside tx, so its Slack
-// person can be bound to another subject.
+// unbindLocked deletes a signed-out subject's row inside tx, with its
+// vendor connections (step 3), so its Slack person can be bound to another
+// subject.
 func (s *SQLite) unbindLocked(ctx context.Context, tx *sql.Tx, subject string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM vendor_tokens WHERE subject = ?`, subject); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM users WHERE subject = ?`, subject)
 	return err
 }

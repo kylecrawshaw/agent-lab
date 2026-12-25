@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kylecrawshaw/agent-lab/platform/access-broker/internal/store"
 )
 
 func goodEnv(t *testing.T) map[string]string {
@@ -89,5 +92,66 @@ func TestRunStartsAndStops(t *testing.T) {
 		if strings.Contains(out.String(), v) {
 			t.Fatalf("start log contains a secret: %s", out.String())
 		}
+	}
+}
+
+func TestLinearConfig(t *testing.T) {
+	env := goodEnv(t)
+	c, err := loadConfig(nil, getenv(env))
+	if err != nil || c.LinearMCPURL != "https://mcp.linear.app/mcp/readonly" || c.LinearClientID != "" {
+		t.Fatalf("defaults: %+v, %v", c, err)
+	}
+	env["LINEAR_MCP_URL"] = "https://example.test/mcp"
+	env["LINEAR_OAUTH_CLIENT_ID"] = "app"
+	env["LINEAR_OAUTH_CLIENT_SECRET"] = "app-secret"
+	c, err = loadConfig(nil, getenv(env))
+	if err != nil || c.LinearMCPURL != "https://example.test/mcp" || c.LinearClientID != "app" || c.LinearClientSecret.Reveal() != "app-secret" {
+		t.Fatalf("overrides: %+v, %v", c, err)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", c), "app-secret") {
+		t.Fatal("config prints the client secret")
+	}
+	if c.LinearAuthorizeURL != "" || c.LinearTokenURL != "" || c.LinearRevokeURL != "" {
+		t.Fatalf("endpoints default to empty (Linear's documented ones): %+v", c)
+	}
+	env["LINEAR_OAUTH_AUTHORIZE_URL"] = "https://example.test/oauth/authorize"
+	env["LINEAR_OAUTH_TOKEN_URL"] = "https://example.test/oauth/token"
+	env["LINEAR_OAUTH_REVOKE_URL"] = "https://example.test/oauth/revoke"
+	c, err = loadConfig(nil, getenv(env))
+	if err != nil || c.LinearAuthorizeURL != "https://example.test/oauth/authorize" ||
+		c.LinearTokenURL != "https://example.test/oauth/token" || c.LinearRevokeURL != "https://example.test/oauth/revoke" {
+		t.Fatalf("endpoint overrides: %+v, %v", c, err)
+	}
+	delete(env, "LINEAR_OAUTH_CLIENT_ID")
+	if _, err := loadConfig(nil, getenv(env)); err == nil || !strings.Contains(err.Error(), "LINEAR_OAUTH_CLIENT_ID") {
+		t.Fatalf("secret without ID: %v", err)
+	}
+}
+
+func TestInspectConnections(t *testing.T) {
+	ctx := context.Background()
+	env := goodEnv(t)
+	db, err := store.OpenSQLite(ctx, env["DB_PATH"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.UpsertUser(ctx, store.User{Subject: "sub-bob", Issuer: "iss", Email: "bob@acme.dev", SlackTeam: "T1", SlackUser: "U2"})
+	if err := db.PutVendorTokens(ctx, store.VendorTokens{Subject: "sub-bob", Vendor: "linear", AccessEnc: []byte("SEALED-ACCESS"),
+		RefreshEnc: []byte("SEALED-REFRESH"), Scopes: []string{"read"}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	var out bytes.Buffer
+	// inspect needs only DB_PATH: no bot token, keys or IdP.
+	if err := run(ctx, []string{"inspect", "connections"}, getenv(map[string]string{"DB_PATH": env["DB_PATH"]}), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "bob@acme.dev") || !strings.Contains(out.String(), "linear") || !strings.Contains(out.String(), "read") ||
+		strings.Contains(out.String(), "SEALED") {
+		t.Fatalf("inspect output:\n%s", out.String())
+	}
+	if err := run(ctx, []string{"inspect", "tokens"}, getenv(env), &out); err == nil {
+		t.Fatal("unknown inspect target accepted")
 	}
 }

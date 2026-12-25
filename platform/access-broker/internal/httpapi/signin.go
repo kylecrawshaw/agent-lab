@@ -24,16 +24,26 @@ var pages = map[string]*template.Template{
 	"signed_in":        template.Must(template.ParseFS(pageFiles, "pages/layout.html", "pages/signed_in.html")),
 	"signed_in_static": template.Must(template.ParseFS(pageFiles, "pages/layout.html", "pages/signed_in_static.html")),
 	"error":            template.Must(template.ParseFS(pageFiles, "pages/layout.html", "pages/error.html")),
+	"connect":          template.Must(template.ParseFS(pageFiles, "pages/layout.html", "pages/connect.html")),
+	"connected":        template.Must(template.ParseFS(pageFiles, "pages/layout.html", "pages/connected.html")),
+	"connected_static": template.Must(template.ParseFS(pageFiles, "pages/layout.html", "pages/connected_static.html")),
+	"notice":           template.Must(template.ParseFS(pageFiles, "pages/layout.html", "pages/notice.html")),
 }
 
 // replaceURL swaps the callback URL in the address bar for /signed-in, so a
 // reload shows the static page instead of replaying a used link.
 const replaceURL = `history.replaceState(null, "", "/signed-in");`
 
-var replaceURLHash = func() string {
-	sum := sha256.Sum256([]byte(replaceURL))
+// replaceConnectedURL does the same for the connect callback.
+const replaceConnectedURL = `history.replaceState(null, "", "/connected");`
+
+func scriptHash(script string) string {
+	sum := sha256.Sum256([]byte(script))
 	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
-}()
+}
+
+// scriptHashes are the only inline scripts the pages' CSP allows.
+var scriptHashes = scriptHash(replaceURL) + " " + scriptHash(replaceConnectedURL)
 
 type pageData struct {
 	Title    string
@@ -42,6 +52,15 @@ type pageData struct {
 	Email    string
 	Expected string
 	Script   template.JS
+	// Connect pages.
+	Vendor      string
+	Scopes      string
+	ContinueURL string // where the Continue form posts
+	State       string // the link's state, posted with Continue
+	CancelURL   string
+	// formAction is one more origin the page's forms may lead to (the
+	// vendor's authorization endpoint, which Continue redirects to).
+	formAction string
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, d pageData) {
@@ -50,7 +69,11 @@ func (s *Server) render(w http.ResponseWriter, status int, name string, d pageDa
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src "+replaceURLHash+"; frame-ancestors 'none'; form-action 'self'")
+	formAction := "'self'"
+	if d.formAction != "" {
+		formAction += " " + d.formAction
+	}
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src "+scriptHashes+"; frame-ancestors 'none'; form-action "+formAction)
 	w.WriteHeader(status)
 	if err := pages[name].ExecuteTemplate(w, "layout", d); err != nil {
 		s.log.Error("render page", "page", name, "error", err)

@@ -21,6 +21,12 @@ teardown() {
   [[ "$output" == *"missing tools: no-such-tool-a no-such-tool-b"* ]]
 }
 
+@test "need leaves the caller's cmd variable alone" {
+  run bash -c 'source "$1/hack/lib.sh"; cmd=mine; need bash; echo "cmd=${cmd}"' _ "${TMP}"
+  [ "$status" -eq 0 ]
+  [ "$output" = "cmd=mine" ]
+}
+
 @test "provider_key_var maps providers to their key variable" {
   run bash -c 'source "$1/hack/lib.sh"; provider_key_var OpenAI; provider_key_var Anthropic; provider_key_var Gemini; provider_key_var OpenRouter' _ "${TMP}"
   [ "$status" -eq 0 ]
