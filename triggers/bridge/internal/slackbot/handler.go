@@ -589,10 +589,12 @@ func (h *Handler) participating(channel, root string, tagged bool) bool {
 
 // runAs is who a call on requester's run is made as. A run that the
 // thread's agent handed to another Agent (invoke_agent) is owned by the
-// shared user in identity mode, because the concierge's kagent-agents server
-// sends no identity yet (step 2 changes that); otherwise it is the requester.
+// shared user in identity mode while the concierge's kagent-agents server
+// sends no identity; with identity.handoffAsRequester it passes the person's
+// token through the proxy, so the child Session is theirs. Otherwise it is
+// the requester.
 func (h *Handler) runAs(requester string, handoff bool) string {
-	if handoff && h.Config.UserIDMode == "identity" {
+	if handoff && h.Config.UserIDMode == "identity" && !h.Config.Identity.HandoffAsRequester {
 		return h.Config.UserID
 	}
 	return h.userID(requester)

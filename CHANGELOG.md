@@ -78,5 +78,11 @@ tagged yet, so everything below is unreleased.
   `hack/kagent-install.sh` now layers extra values files after `values.yaml`
   in order (OpenRouter, then identity). See `docs/security.md`.
 - Slack bot (identity mode): new setting `identity.gatewayURL`, set in the identity overlay to `http://kagent-oauth2-proxy.kagent.svc.cluster.local:4180`. A person's calls (sends, streams and their reconnects, task reads, decisions) go through oauth2-proxy; the bot's own calls as its ServiceAccount, and as the shared user, still go to the controller (`gatewayURL`).
+- With `LAB_IDENTITY` set, the concierge's hand-offs (`kagent-agents`,
+  `invoke_agent`) go through oauth2-proxy with the asking person's token
+  (`tokenPassthrough`, component `agents/company/identity`); with
+  `LAB_IDENTITY=locked` the child Session belongs to that person.
+  `make smoke-auth` checks a hand-off as Alice. See `docs/identity.md`.
+- Slack bot (identity mode): new setting `identity.handoffAsRequester`, off by default and not set by the identity overlay. With it, a Session the concierge starts on another Agent with `invoke_agent` is read, approved and answered with the requester's own token, for a kagent that takes the child's owner from the token the concierge passes through the proxy. Without it (demo mode, kagent insecure) hand-offs stay with the shared user, as before.
 
 [Unreleased]: https://github.com/kylecrawshaw/agent-lab/commits/main

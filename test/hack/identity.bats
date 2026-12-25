@@ -373,13 +373,26 @@ rendered() {
       END { if (k && n) print doc }'
 }
 
-@test "identity/agents/company turns on token passthrough for company-kb only" {
+@test "identity/agents/company turns on token passthrough for company-kb and kagent-agents only" {
   command -v kubectl >/dev/null || skip "needs kubectl"
   doc="$(rendered identity/agents/company company-kb RemoteMCPServer)"
   [[ "$doc" == *"tokenPassthrough: true"* ]]
   [[ "$doc" == *"kagent.dev/discovery: disabled"* ]]
-  [ "$(kubectl kustomize "${BATS_TEST_DIRNAME}/../../identity/agents/company" | grep -c 'tokenPassthrough: true')" -eq 1 ]
+  [ "$(kubectl kustomize "${BATS_TEST_DIRNAME}/../../identity/agents/company" | grep -c 'tokenPassthrough: true')" -eq 2 ]
   ! kubectl kustomize "${BATS_TEST_DIRNAME}/../../agents/company" | grep -q 'tokenPassthrough'
+}
+
+@test "identity/agents/company sends the concierge's hand-offs through oauth2-proxy as the person" {
+  command -v kubectl >/dev/null || skip "needs kubectl"
+  doc="$(rendered identity/agents/company kagent-agents RemoteMCPServer)"
+  [[ "$doc" == *"url: http://kagent-oauth2-proxy.kagent.svc.cluster.local:4180/mcp"* ]]
+  [[ "$doc" == *"tokenPassthrough: true"* ]]
+  [[ "$doc" == *"kagent.dev/discovery: disabled"* ]]
+  # The rest of the server is as in the base: the 15-minute timeouts stay.
+  [[ "$doc" == *"timeout: 15m"* ]]
+  base="$(rendered agents/company kagent-agents RemoteMCPServer)"
+  [[ "$base" == *"url: http://kagent-controller.kagent.svc.cluster.local:8083/mcp"* ]]
+  [[ "$base" != *"kagent.dev/discovery"* ]]
 }
 
 @test "identity/company gives company-kb the issuer, JWKS URL and audience" {

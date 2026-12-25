@@ -220,8 +220,8 @@ func (h *Handler) replayHeld(ctx context.Context, r heldRecord) {
 // requesterReady reports whether a decision or an answer on requester's run
 // can be sent now. In identity mode it goes to kagent with the requester's
 // own token (kagent ties a Session to its owner), so their sign-in must still
-// be valid. Whoever clicked is told when it is not. A handed-off run is sent
-// as the shared user (see runAs) and needs no sign-in.
+// be valid. Whoever clicked is told when it is not. A handed-off run that is
+// sent as the shared user (see runAs) needs no sign-in.
 func (h *Handler) requesterReady(ctx context.Context, channel, thread, clicker, requester string, handoff bool) bool {
 	if h.Identity == nil || requester == "" || h.runAs(requester, handoff) == h.Config.UserID {
 		return true
