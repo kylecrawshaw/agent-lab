@@ -16,7 +16,7 @@ Set it in `.env`:
 |---|---|
 | empty (default) | the lab as before; nothing below is deployed |
 | `demo` | Keycloak with realm `acme` and two people, `alice` and `bob`; the access broker; Slack sign-in; company-kb answering as the person |
-| `locked` | reserved for the later step that makes kagent itself check tokens |
+| `locked` | all of `demo`, and kagent itself trusts only checked tokens (`trusted-proxy` behind oauth2-proxy); see [security.md](security.md#front-door-lab_identitylocked) |
 
 With it set, Tilt shows an `identity` group:
 
@@ -192,8 +192,8 @@ but the controller itself is still reachable without it (Tilt's `kagent-api`
 port-forward on `localhost:8083`, and any pod in the cluster). Anyone who can
 reach it can still act as anyone in kagent itself (Sessions, approvals); what
 they cannot do without a person's token is read that person's restricted
-handbook pages. `LAB_IDENTITY=locked` closes that. See
-[security.md](security.md#per-person-identity).
+handbook pages. With `LAB_IDENTITY=locked` kagent checks callers itself
+([Locked mode](#locked-mode)). See [security.md](security.md#per-person-identity).
 
 **Where the configuration lives.** The changes are two kustomize components,
 next to what they change: `company/identity` (company-kb's token check) and
@@ -253,6 +253,9 @@ does not allow the callback on your UI port.
 ```bash
 make smoke-auth                 # SMOKE_QUICK=1 skips the two waits
 ```
+
+With `LAB_IDENTITY=locked` it also runs the locked-mode cases listed in
+[security.md](security.md#front-door-lab_identitylocked).
 
 `hack/smoke-auth.sh` sends requests through the proxy and prints one line per
 case: Alice's token gets a task from `hello`; no token, Alice's claims signed
@@ -315,6 +318,49 @@ use it.
 README in <owner>/<repo>` as Alice; the request reaches `coder`, and its
 approval buttons appear in the thread and work. That has not been run on the
 lab yet (spike S5).
+
+## Locked mode
+
+`LAB_IDENTITY=locked` keeps everything demo mode runs and switches kagent from
+`insecure` to `trusted-proxy` (`platform/kagent/values-locked.yaml`): a
+header alone no longer selects a user, and kagent takes the person from the
+`email` of a token that oauth2-proxy has checked.
+
+```bash
+sed -i 's/^LAB_IDENTITY=.*/LAB_IDENTITY=locked/' .env && tilt trigger kagent
+make smoke-auth
+```
+
+What changes for you:
+
+- Tilt's `kagent-api` (`localhost:8083`) forwards oauth2-proxy instead of the
+  controller, so nothing on localhost reaches the controller without a
+  checked token. Tilt prints a line saying so.
+- `hack/invoke.sh` needs `INVOKE_AS` or `KAGENT_BEARER` and sends the token
+  without `X-User-Id`; the Tilt `try-*` resources and prompt buttons ask as
+  `alice`. `make sessions` points you to the UI, because the kagent CLI can
+  only send `--user-id`, which kagent now ignores.
+- `hack/demo-identity.sh` skips its third question, the one without a token:
+  kagent now refuses it before any agent runs.
+- Sessions from demo mode belong to a different owner and cannot be
+  continued. A Slack thread started before the switch carries on as a new
+  conversation, with one line saying so.
+
+**Who owns a Session.** In demo mode the Slack bot sends a person's token
+together with `X-User-Id: <their email>`, and kagent, still `insecure`, files
+the Session under that email, not under the default user that the UI and
+`make sessions` show in this mode (`kagent agent session list --user-id
+<email>` lists one person's); the concierge's hand-offs run as the shared
+`admin@kagent.dev`. In locked mode the bot sends the token alone (the bot's
+`identity.tokenOnly`, which the root `identity/triggers/slack-locked` sets
+and the Tiltfile renders only in this mode), kagent files the Session under
+the token's issuer and email, and hand-offs run as the person who asked.
+`hack/invoke.sh` and `make smoke-auth` send the same headers as the bot in
+each mode.
+
+What the lock does and does not cover yet, including the ways around it that
+remain inside the cluster, is in
+[security.md](security.md#front-door-lab_identitylocked).
 
 ## One issuer for the browser and the cluster
 

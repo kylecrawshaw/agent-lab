@@ -418,6 +418,14 @@ func (h *Handler) showArgs(ctx context.Context, a Action, p pending) {
 		return
 	}
 	res, err := h.Task(ctx, h.runAs(p.Requester, p.Handoff), ns, name, p.TaskID)
+	if h.orphaned(err) {
+		key := a.Channel + "/" + a.MessageTS
+		h.stopWaiting(key)
+		if h.claim("approval/" + key) {
+			h.closeOrphan(ctx, a.Channel, a.MessageTS, p.Agent, p.TaskID, err)
+		}
+		return
+	}
 	if err != nil || res.Approval == nil {
 		if err := h.Slack.Ephemeral(ctx, a.Channel, a.User, thread, "I couldn't read the calls from kagent. They may already be decided."); err != nil {
 			h.Log.Error("post ephemeral", "channel", a.Channel, "error", err)
@@ -524,6 +532,10 @@ func (h *Handler) decide(ctx context.Context, channel, messageTS, thread string,
 	res, stopped, err := h.resume(ctx, channel, thread, p.Agent, p.Requester, stream, func() (*a2a.Result, error) {
 		return h.Respond(ctx, h.runAs(p.Requester, p.Handoff), resp)
 	})
+	if h.orphaned(err) {
+		h.closeOrphan(ctx, channel, messageTS, p.Agent, p.TaskID, err)
+		return
+	}
 	if err != nil {
 		h.Log.Error("approval response failed", "agent", p.Agent, "error", err)
 		msg := fmt.Sprintf(":warning: I couldn't send the decision to `%s`: %s", p.Agent, err)
@@ -623,22 +635,39 @@ func (h *Handler) isWaiting(key string) bool {
 }
 
 // stillPaused asks kagent whether the task still waits for approval, as it
-// would not after a decision in the kagent UI. It assumes so when it cannot tell.
-func (h *Handler) stillPaused(ctx context.Context, p pending) bool {
+// would not after a decision in the kagent UI. It assumes so when it cannot
+// tell. orphan is set, with the error, when the requester may no longer use
+// the task's Session (see orphaned).
+func (h *Handler) stillPaused(ctx context.Context, p pending) (paused bool, orphan error) {
 	ns, name, err := splitRef(p.Agent)
 	if h.Task == nil || err != nil {
-		return true
+		return true, nil
 	}
 	res, err := h.Task(ctx, h.runAs(p.Requester, p.Handoff), ns, name, p.TaskID)
-	if err != nil {
-		return true
+	if h.orphaned(err) {
+		return false, err
 	}
-	return res.State == "TASK_STATE_INPUT_REQUIRED"
+	if err != nil {
+		return true, nil
+	}
+	return res.State == "TASK_STATE_INPUT_REQUIRED", nil
 }
 
 // remind nudges the person who may decide, in the approval's thread.
 func (h *Handler) remind(ctx context.Context, key, channel, thread string, p pending) {
-	if !h.isWaiting(key) || !h.stillPaused(ctx, p) {
+	if !h.isWaiting(key) {
+		return
+	}
+	paused, orphan := h.stillPaused(ctx, p)
+	if orphan != nil {
+		_, ts, _ := strings.Cut(key, "/")
+		h.stopWaiting(key)
+		if h.claim("approval/" + key) {
+			h.closeOrphan(ctx, channel, ts, p.Agent, p.TaskID, orphan)
+		}
+		return
+	}
+	if !paused {
 		return
 	}
 	msg := fmt.Sprintf(":hourglass_flowing_sand: Still waiting for an approval on `%s`.", p.Agent)
@@ -657,7 +686,12 @@ func (h *Handler) expire(ctx context.Context, key, channel, ts, thread string, p
 	if !h.stopWaiting(key) || !h.claim("approval/"+key) {
 		return // a click got there first
 	}
-	if !h.stillPaused(ctx, p) {
+	paused, orphan := h.stillPaused(ctx, p)
+	if orphan != nil {
+		h.closeOrphan(ctx, channel, ts, p.Agent, p.TaskID, orphan)
+		return
+	}
+	if !paused {
 		note := ":information_source: Decided elsewhere (the kagent UI)."
 		_ = h.Slack.UpdateMessage(ctx, channel, ts, note, []slack.Block{
 			slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, note, false, false), nil, nil),

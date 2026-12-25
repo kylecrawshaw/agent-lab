@@ -61,10 +61,17 @@ type Client struct {
 	// X-User-Id and no Authorization, as before. An error from it aborts the
 	// call before anything is sent and is returned as it is, not wrapped.
 	Credentials func(ctx context.Context, subject string) (Credentials, error)
+	// TokenOnly sends no X-User-Id beside a bearer: the token alone says who
+	// the caller is. kagent in trusted-proxy mode ignores the header anyway
+	// (and nginx strips it), so a header never selects a user beside a
+	// token. Off, a request with both sends both: kagent in insecure mode
+	// reads only X-User-Id, while company-kb and the proxy read the token.
+	TokenOnly bool
 }
 
-// Credentials is the identity one HTTP request carries: X-User-Id and,
-// when Bearer is set, Authorization: Bearer.
+// Credentials is the identity one HTTP request carries: Authorization:
+// Bearer when Bearer is set, and UserID as X-User-Id unless the client is
+// TokenOnly and there is a bearer.
 type Credentials struct {
 	UserID string
 	Bearer string
@@ -315,6 +322,61 @@ func (e *RPCError) Meta(key string) string {
 	return ""
 }
 
+// Reason returns the reason of the error's google.rpc.ErrorInfo detail, the
+// A2A error name a2a-go writes there (TASK_NOT_FOUND, UNAUTHORIZED), or ""
+// when it has none.
+func (e *RPCError) Reason() string {
+	type detail struct {
+		Type   string `json:"@type"`
+		Reason string `json:"reason"`
+	}
+	var list []detail
+	if json.Unmarshal(e.Data, &list) != nil {
+		var one detail
+		if json.Unmarshal(e.Data, &one) != nil {
+			return ""
+		}
+		list = []detail{one}
+	}
+	for _, d := range list {
+		if strings.HasSuffix(d.Type, "google.rpc.ErrorInfo") && d.Reason != "" {
+			return d.Reason
+		}
+	}
+	return ""
+}
+
+// JSON-RPC codes a2a-go gives the A2A errors kagent 1.1.0 returns for a
+// Session the caller may not use.
+const (
+	codeTaskNotFound = -32001 // a2a.ErrTaskNotFound
+	codeUnauthorized = -31403 // a2a.ErrUnauthorized
+)
+
+// IsNotOwner reports kagent's answer to a caller that continues a Session it
+// cannot use. kagent 1.1.0 looks a Session up by id and owner together, so a
+// Session that belongs to someone else reads as missing: TASK_NOT_FOUND
+// (-32001), the same answer as for one that was deleted. A refusal by the
+// authorizer, a share that does not allow it, or a Session of another Agent
+// is UNAUTHORIZED (-31403). Either way the caller has to start a new
+// Session. The code is checked, and the ErrorInfo reason too, in case a
+// newer a2a-go renumbers them.
+func IsNotOwner(err error) bool {
+	var rpc *RPCError
+	if !errors.As(err, &rpc) {
+		return false
+	}
+	switch rpc.Code {
+	case codeTaskNotFound, codeUnauthorized:
+		return true
+	}
+	switch rpc.Reason() {
+	case "TASK_NOT_FOUND", "UNAUTHORIZED":
+		return true
+	}
+	return false
+}
+
 // IsReplayWaitExpired reports kagent 1.1.0's answer to a blocking send that
 // repeats a messageId whose run has not settled after 30 seconds: the message
 // was accepted earlier and the run goes on (KAGENT_REPLAY_WAIT_EXPIRED). It is
@@ -554,14 +616,15 @@ func (c *Client) credentials(ctx context.Context) (Credentials, error) {
 	return c.Credentials(ctx, c.UserID)
 }
 
-// authorize sets the identity headers of one request from its credentials.
+// authorize sets the identity headers of one request from its credentials:
+// the bearer, and X-User-Id unless TokenOnly leaves it out beside a bearer.
 // The token is never logged.
 func (c *Client) authorize(req *http.Request, cred Credentials) {
-	if cred.UserID != "" {
-		req.Header.Set("X-User-Id", cred.UserID)
-	}
 	if cred.Bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+cred.Bearer)
+	}
+	if cred.UserID != "" && (cred.Bearer == "" || !c.TokenOnly) {
+		req.Header.Set("X-User-Id", cred.UserID)
 	}
 }
 

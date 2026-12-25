@@ -1,0 +1,20 @@
+# LAB_IDENTITY=locked (docs/security.md, Front door). hack/kagent-install.sh
+# layers this file after values-identity.yaml only in that mode.
+config:
+  server:
+    auth:
+      # kagent stops trusting X-User-Id. A request must carry exactly one
+      # Authorization header: a Kubernetes ServiceAccount token for audience
+      # kagent-invocation, checked by TokenReview (values-identity.yaml), or a
+      # JWT, whose claims kagent reads WITHOUT checking its signature. That is
+      # safe only because oauth2-proxy checked it first, so nothing may reach
+      # the controller around the proxy (docs/security.md lists what still
+      # can). The UI's nginx also strips X-User-Id and X-Agent-Name in this
+      # mode.
+      mode: trusted-proxy
+      # The person is their token's email, the same for a UI login and a
+      # Slack sign-in (both tokens come from realm acme). kagent records the
+      # owner as base64("trusted-proxy:" + iss) + "." + base64(email), so
+      # Sessions made in demo mode (owner: the bare email) cannot be
+      # continued; the Slack bot starts a new one.
+      userIdClaim: email

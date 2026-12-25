@@ -102,6 +102,8 @@ identity_values() {
 }
 if identity_on; then
   identity_values values-identity.yaml
+  # locked: kagent trusts only checked tokens (trusted-proxy).
+  [[ "${LAB_IDENTITY}" != locked ]] || identity_values values-locked.yaml
 fi
 
 # kagent_config <values-file>...: a copy of kagent-config.yaml whose kagent

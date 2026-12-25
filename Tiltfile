@@ -9,7 +9,8 @@
 #   cluster      checks the minikube node (Kubernetes 1.37, proxy ARP)
 #   kagent       kagent 1.0 + Agent Substrate, installed by the kagent CLI
 #   kagent-ui / kagent-api   port-forwards to the UI and the A2A/gRPC API
-#                (with LAB_IDENTITY, kagent-ui is oauth2-proxy: Keycloak login)
+#                (with LAB_IDENTITY, kagent-ui is oauth2-proxy: Keycloak login;
+#                with LAB_IDENTITY=locked, kagent-api is oauth2-proxy too)
 #   lgtm         Grafana with Loki (logs), Tempo (traces) and Prometheus (metrics)
 #   alloy        collects logs, metrics and traces into lgtm
 #   kube-state-metrics / mcp-grafana   object-state metrics; Grafana's MCP server for agents
@@ -137,9 +138,15 @@ local_resource(
     labels=['platform'],
 )
 
+# With LAB_IDENTITY=locked kagent trusts the claims of any JWT it is given
+# (trusted-proxy), so nothing on localhost may reach the controller around
+# oauth2-proxy: the API's port forwards the proxy too.
+LOCKED = IDENTITY == 'locked'
+if LOCKED:
+    print('identity: locked; kagent-api (localhost:%s) forwards oauth2-proxy, not the controller, and needs a token (INVOKE_AS=alice)' % API_PORT)
 local_resource(
     'kagent-api',
-    serve_cmd='hack/port-forward.sh %s kagent-controller %s:8083' % (NS, API_PORT),
+    serve_cmd=('hack/port-forward.sh %s kagent-oauth2-proxy %s:4180' if LOCKED else 'hack/port-forward.sh %s kagent-controller %s:8083') % (NS, API_PORT),
     readiness_probe=probe(tcp_socket=tcp_socket_action(port=int(API_PORT))),
     resource_deps=['kagent'],
     links=[link('http://localhost:%s/agents/%s/hello/.well-known/agent-card.json' % (API_PORT, NS), 'hello agent card')],
@@ -410,9 +417,15 @@ k8s_resource(
 # Slack -> agents over Socket Mode (no public URL needed). Runs only when both
 # tokens are in .env; see triggers/slack/README.md to create the Slack app.
 # With LAB_IDENTITY, the identity overlay asks people to sign in and sends
-# each request with their own token from the access broker.
+# each request with their own token from the access broker. With
+# LAB_IDENTITY=locked, identity/triggers/slack-locked also sets
+# identity.tokenOnly: the token goes without X-User-Id, and hand-offs run as
+# the person who asked.
 if ENV.get('SLACK_BOT_TOKEN') and ENV.get('SLACK_APP_TOKEN'):
-    slack_yaml = kustomize('triggers/slack/deploy/identity' if IDENTITY else 'triggers/slack/deploy')
+    if LOCKED:
+        slack_yaml = kustomize('identity/triggers/slack-locked')
+    else:
+        slack_yaml = kustomize('triggers/slack/deploy/identity' if IDENTITY else 'triggers/slack/deploy')
     k8s_yaml(slack_yaml)
     k8s_resource(
         'slack-bot',
@@ -436,12 +449,16 @@ k8s_resource(
     labels=['demo'],
 )
 
+# With LAB_IDENTITY=locked every call to kagent needs a person's token, so
+# these ask as alice (hack/token.sh) too.
+LOCKED_AS = 'INVOKE_AS=alice ' if LOCKED else ''
+
 local_resource(
     'try-hello',
-    cmd='hack/invoke.sh hello "Say hello and tell me where you are running."',
+    cmd=LOCKED_AS + 'hack/invoke.sh hello "Say hello and tell me where you are running."',
     auto_init=False,
     trigger_mode=TRIGGER_MODE_MANUAL,
-    resource_deps=['agents-ready', 'kagent-api'],
+    resource_deps=['agents-ready', 'kagent-api'] + (['keycloak-seed'] if LOCKED else []),
     labels=['demo'],
 )
 
@@ -501,7 +518,7 @@ cmd_button(
 # A prompt box on the k8s-triage agent: type a question, press the button.
 cmd_button(
     'ask-k8s-triage',
-    argv=['sh', '-c', 'hack/invoke.sh k8s-triage "$PROMPT"'],
+    argv=['sh', '-c', LOCKED_AS + 'hack/invoke.sh k8s-triage "$PROMPT"'],
     location=location.RESOURCE,
     resource='agents-ready',
     text='Ask k8s-triage',

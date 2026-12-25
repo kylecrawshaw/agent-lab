@@ -9,18 +9,44 @@ import (
 	"github.com/slack-go/slack"
 )
 
-// PR 2c: the concierge's kagent-agents server passes the person's token
-// through the proxy, so the hand-off Session is the person's. With
-// identity.handoffAsRequester the bot reads it, and sends the decision, with
-// the requester's own token.
-func TestHandoffReadsAsTheRequesterWithHandoffAsRequester(t *testing.T) {
-	h, fs, fk, _, seen := identitySetup(t)
-	h.Config.Identity.HandoffAsRequester = true
+// Demo mode: kagent is insecure and the runtime sends no X-User-Id, so a
+// hand-off Session belongs to the shared user. Its task is read and decided
+// as Config.UserID, even after the requester signed out.
+func TestHandoffRunsAsTheSharedUserInDemoMode(t *testing.T) {
+	h, fs, fk, fb, seen := identitySetup(t)
 	fk.child = pausedChild()
 	ctx := context.Background()
 	h.Handle(ctx, Inbound{Channel: "D9", ChannelType: "im", User: "UALICE", Text: "code: add a branch", TS: "9.1"})
-	if len(*seen) != 2 || (*seen)[1] != "alice@example.com|Bearer jwt-UALICE" {
-		t.Fatalf("headers = %q; the hand-off task should be read as Alice", *seen)
+	if len(*seen) != 2 || (*seen)[0] != "alice@example.com|Bearer jwt-UALICE" || (*seen)[1] != "admin@kagent.dev|" {
+		t.Fatalf("headers = %q; the hand-off task should be read as the shared user", *seen)
+	}
+	if len(fs.replies) != 1 || len(fs.replies[0].blocks) == 0 {
+		t.Fatalf("want the approval buttons, got %+v", fs.replies)
+	}
+	approve := actionsOf(t, fs.replies[0].blocks)[0].(*slack.ButtonBlockElement)
+	fb.signOut("UALICE")
+	h.HandleAction(ctx, Action{Channel: "D9", MessageTS: "9.2", ThreadTS: "9.1", User: "UALICE", ActionID: ActionApprove, Value: approve.Value})
+	last := fk.calls[len(fk.calls)-1].Message
+	if last.TaskID != "child-t" || (*seen)[len(*seen)-1] != "admin@kagent.dev|" {
+		t.Errorf("decision = %q as %q", last.TaskID, (*seen)[len(*seen)-1])
+	}
+	if len(fs.signIns) != 0 {
+		t.Errorf("a hand-off decision needs no sign-in: %+v", fs.signIns)
+	}
+}
+
+// Locked mode (identity.tokenOnly): the concierge's kagent-agents server
+// passes the person's token through the proxy and kagent, in trusted-proxy
+// mode, makes them the owner of the hand-off Session (PR 2c). The bot reads
+// it, and sends the decision, with the requester's own token alone.
+func TestHandoffReadsAsTheRequesterWithTokenOnly(t *testing.T) {
+	h, fs, fk, _, seen := identitySetup(t)
+	h.Config.Identity.TokenOnly = true
+	fk.child = pausedChild()
+	ctx := context.Background()
+	h.Handle(ctx, Inbound{Channel: "D9", ChannelType: "im", User: "UALICE", Text: "code: add a branch", TS: "9.1"})
+	if len(*seen) != 2 || (*seen)[0] != "|Bearer jwt-UALICE" || (*seen)[1] != "|Bearer jwt-UALICE" {
+		t.Fatalf("headers = %q; the hand-off task should be read as Alice, by token alone", *seen)
 	}
 	if len(fs.replies) != 1 || len(fs.replies[0].blocks) == 0 {
 		t.Fatalf("want the approval buttons, got %+v", fs.replies)
@@ -28,7 +54,7 @@ func TestHandoffReadsAsTheRequesterWithHandoffAsRequester(t *testing.T) {
 	approve := actionsOf(t, fs.replies[0].blocks)[0].(*slack.ButtonBlockElement)
 	h.HandleAction(ctx, Action{Channel: "D9", MessageTS: "9.2", ThreadTS: "9.1", User: "UALICE", ActionID: ActionApprove, Value: approve.Value})
 	last := fk.calls[len(fk.calls)-1].Message
-	if last.TaskID != "child-t" || (*seen)[len(*seen)-1] != "alice@example.com|Bearer jwt-UALICE" {
+	if last.TaskID != "child-t" || (*seen)[len(*seen)-1] != "|Bearer jwt-UALICE" {
 		t.Errorf("decision = %q as %q, want child-t as Alice", last.TaskID, (*seen)[len(*seen)-1])
 	}
 	for _, s := range *seen {
@@ -38,10 +64,11 @@ func TestHandoffReadsAsTheRequesterWithHandoffAsRequester(t *testing.T) {
 	}
 }
 
-// The decision needs the requester's sign-in now that it is sent as them.
+// With tokenOnly the decision needs the requester's sign-in, since it is
+// sent as them.
 func TestHandoffDecisionWaitsForTheRequestersSignIn(t *testing.T) {
 	h, fs, fk, fb, _ := identitySetup(t)
-	h.Config.Identity.HandoffAsRequester = true
+	h.Config.Identity.TokenOnly = true
 	h.Config.Approvers = []string{"UBOB"}
 	fk.child = pausedChild()
 	ctx := context.Background()
@@ -58,19 +85,24 @@ func TestHandoffDecisionWaitsForTheRequestersSignIn(t *testing.T) {
 	}
 }
 
-// The identity overlay (demo mode, kagent insecure) keeps hand-offs as the
-// shared user: kagent files the child Session under its default user.
-func TestShippedOverlayKeepsHandoffsAsTheSharedUser(t *testing.T) {
+// The identity overlay (demo) leaves tokenOnly off; the locked component
+// turns it on.
+func TestShippedOverlaysTokenOnly(t *testing.T) {
 	_, file, _, _ := runtime.Caller(0)
 	deploy := filepath.Join(filepath.Dir(file), "..", "..", "..", "slack", "deploy")
-	c, err := LoadConfig(filepath.Join(deploy, "base", "slack.yaml"), filepath.Join(deploy, "identity", "identity.yaml"))
+	base := filepath.Join(deploy, "base", "slack.yaml")
+	demo, err := LoadConfig(base, filepath.Join(deploy, "identity", "identity.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Identity.HandoffAsRequester {
-		t.Error("identity.yaml must not set identity.handoffAsRequester in demo mode")
+	if demo.Identity.TokenOnly {
+		t.Error("identity.yaml alone (demo) must keep X-User-Id and hand-offs as the shared user")
 	}
-	if h := (&Handler{Config: c}); c.UserIDMode != "identity" || h.runAs("UALICE", true) != c.UserID {
-		t.Errorf("a hand-off should run as %q", c.UserID)
+	locked, err := LoadConfig(base, filepath.Join(deploy, "identity", "identity.yaml"), filepath.Join(deploy, "locked", "locked.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !locked.Identity.TokenOnly || locked.UserIDMode != "identity" || locked.Identity.BrokerURL == "" || locked.Identity.GatewayURL == "" {
+		t.Errorf("locked config = %+v", locked.Identity)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	a2atypes "github.com/a2aproject/a2a-go/v2/a2a"
-	"github.com/slack-go/slack"
 )
 
 // requestText is the text part of the n-th message kagent was sent.
@@ -237,31 +236,5 @@ func TestSharedModeKeysAndTagsUnchanged(t *testing.T) {
 	}
 	if len(fs.ephemerals) != 0 {
 		t.Errorf("no joining notice outside identity mode: %+v", fs.ephemerals)
-	}
-}
-
-// In identity mode a hand-off Session belongs to the shared user (the
-// concierge's kagent-agents server sends no identity yet), so its task is
-// read and decided as Config.UserID, even after the requester signed out.
-func TestHandoffApprovalRunsAsTheSharedUserInIdentityMode(t *testing.T) {
-	h, fs, fk, fb, seen := identitySetup(t)
-	fk.child = pausedChild()
-	ctx := context.Background()
-	h.Handle(ctx, Inbound{Channel: "D9", ChannelType: "im", User: "UALICE", Text: "code: add a branch", TS: "9.1"})
-	if len(*seen) != 2 || (*seen)[0] != "alice@example.com|Bearer jwt-UALICE" || (*seen)[1] != "admin@kagent.dev|" {
-		t.Fatalf("headers = %q; the hand-off task should be read as the shared user", *seen)
-	}
-	if len(fs.replies) != 1 || len(fs.replies[0].blocks) == 0 {
-		t.Fatalf("want the approval buttons, got %+v", fs.replies)
-	}
-	approve := actionsOf(t, fs.replies[0].blocks)[0].(*slack.ButtonBlockElement)
-	fb.signOut("UALICE")
-	h.HandleAction(ctx, Action{Channel: "D9", MessageTS: "9.2", ThreadTS: "9.1", User: "UALICE", ActionID: ActionApprove, Value: approve.Value})
-	last := fk.calls[len(fk.calls)-1].Message
-	if last.TaskID != "child-t" || (*seen)[len(*seen)-1] != "admin@kagent.dev|" {
-		t.Errorf("decision = %q as %q", last.TaskID, (*seen)[len(*seen)-1])
-	}
-	if len(fs.signIns) != 0 {
-		t.Errorf("a hand-off decision needs no sign-in: %+v", fs.signIns)
 	}
 }

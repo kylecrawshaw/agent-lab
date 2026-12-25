@@ -299,17 +299,19 @@ func (h *Handler) turn(ctx context.Context, in Inbound, root, agent, text string
 	done := h.working(ctx, in.Channel, root, req.Agent)
 	defer done()
 
-	var (
-		res     *a2a.Result
-		stopped string
-		err     error
-	)
-	if h.Stream != nil {
-		res, stopped, err = h.follow(ctx, in.Channel, root, agent, in.User, func(obs a2a.Observer) (*a2a.Result, error) {
-			return h.Stream(ctx, h.userID(in.User), req, obs)
-		})
-	} else {
-		res, err = h.Send(ctx, h.userID(in.User), req)
+	call := func(req a2a.Request) (*a2a.Result, string, error) {
+		if h.Stream != nil {
+			return h.follow(ctx, in.Channel, root, agent, in.User, func(obs a2a.Observer) (*a2a.Result, error) {
+				return h.Stream(ctx, h.userID(in.User), req, obs)
+			})
+		}
+		res, err := h.Send(ctx, h.userID(in.User), req)
+		return res, "", err
+	}
+	res, stopped, err := call(req)
+	if h.startOver(err, req) {
+		req = h.newSession(ctx, in, root, agent, text, req)
+		res, stopped, err = call(req)
 	}
 	h.react(ctx, in, "eyes", false)
 	if err != nil {
@@ -587,14 +589,17 @@ func (h *Handler) participating(channel, root string, tagged bool) bool {
 	return false
 }
 
-// runAs is who a call on requester's run is made as. A run that the
-// thread's agent handed to another Agent (invoke_agent) is owned by the
-// shared user in identity mode while the concierge's kagent-agents server
-// sends no identity; with identity.handoffAsRequester it passes the person's
-// token through the proxy, so the child Session is theirs. Otherwise it is
-// the requester.
+// runAs is who a call on requester's run is made as: the requester, and for
+// a run that the thread's agent handed to another Agent (invoke_agent) it
+// depends on who owns the child Session. The concierge's kagent-agents
+// server passes the person's token through the proxy. With
+// identity.tokenOnly (LAB_IDENTITY=locked, kagent in trusted-proxy) kagent
+// takes the owner from that token, so the child is the requester's. In demo
+// mode kagent is insecure and reads only X-User-Id, which the runtime does
+// not send, so the child belongs to the shared user, and the bot reads and
+// decides it as that user.
 func (h *Handler) runAs(requester string, handoff bool) string {
-	if handoff && h.Config.UserIDMode == "identity" && !h.Config.Identity.HandoffAsRequester {
+	if handoff && h.Config.UserIDMode == "identity" && !h.Config.Identity.TokenOnly {
 		return h.Config.UserID
 	}
 	return h.userID(requester)

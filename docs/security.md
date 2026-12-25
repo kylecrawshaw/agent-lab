@@ -94,9 +94,24 @@ are as open as described above.
 Tools marked `requireApproval: true` (for example the coder's seven GitHub
 write tools and `stripe_api_write`) pause a run until someone approves it in
 the kagent UI or, for the Slack bot, in Slack by the people its approval policy
-names. The lab uses kagent's default auth, which is unsecured (see the comment
-in `triggers/bridge/internal/config/config.go`); the UI at `localhost:8082`
-has no login. Anyone who can reach the UI can approve.
+names.
+
+- **`LAB_IDENTITY` unset or `demo`.** kagent runs its `insecure` auth mode: it
+  believes the `X-User-Id` header a caller sends. On main the UI at
+  `localhost:8082` has no login, and anyone who can reach the UI or the API
+  can approve any run. In demo mode the UI asks for a Keycloak login, but the
+  controller is still reachable around it (see
+  [Per-person identity](#per-person-identity)), so the same holds.
+- **`LAB_IDENTITY=locked`.** kagent takes the caller from a checked token and
+  lets only a Session's owner continue, read or approve it. In the UI, after a
+  Keycloak login, a person sees and approves only their own runs. In Slack,
+  the bot checks that the person who clicks may approve under its policy and
+  then sends the decision to kagent with the *requester's* token, because
+  kagent checks the requester's ownership, not the approver's; if the
+  requester's sign-in has ended, the bot says so and sends nothing. Runs the
+  trigger bridge started belong to its ServiceAccount
+  ([Who owns a webhook run](#who-owns-a-webhook-run)): the bot approves them
+  with that ServiceAccount's token, and they do not appear in anyone's UI.
 
 ## Pod hardening is uneven
 
@@ -170,7 +185,7 @@ the access broker ([identity.md](identity.md)).
   runs in `insecure` mode: it trusts the `X-User-Id` header and does not
   verify the token.
 
-### What is not checked yet
+### What is not checked yet in demo mode
 
 - **kagent and the trigger bridge.** The UI on `localhost:8082` is now
   oauth2-proxy, which asks for a Keycloak login and refuses a request whose
@@ -183,7 +198,8 @@ the access broker ([identity.md](identity.md)).
   a person's token they cannot read that person's restricted handbook pages,
   but every other tool works as before. The trigger bridge's webhooks are as
   open as described above; their runs carry the bridge's ServiceAccount
-  token, not a person's, so they get no handbook tools.
+  token, not a person's, so they get no handbook tools. `LAB_IDENTITY=locked`
+  makes kagent itself check callers ([Front door](#front-door-lab_identitylocked)).
 - **Hand-offs.** When the concierge hands a request to another agent over
   `kagent-agents`, the call now goes through oauth2-proxy with the person's
   token ([identity.md](identity.md#hand-offs)), but in demo mode kagent
@@ -194,6 +210,61 @@ the access broker ([identity.md](identity.md)).
   broker to the bot to kagent to company-kb over plain HTTP inside the
   cluster. Anyone who can read that traffic, or a compromised agent runtime,
   can replay it until it expires.
+
+### Front door (`LAB_IDENTITY=locked`)
+
+`locked` adds `platform/kagent/values-locked.yaml` to the install:
+`config.server.auth.mode: trusted-proxy` and `userIdClaim: email`.
+
+**What the proxy checks.** oauth2-proxy (`kagent-oauth2-proxy:4180`, on
+`localhost:8082` and, in locked mode, `localhost:8083`) lets a request through
+only with a Keycloak session cookie from a login, or with a bearer token
+whose RS256 signature matches the realm's keys, whose issuer is
+`http://localhost:8094/realms/acme`, whose audience includes `kagent` and
+which has not expired. It passes that token on as the request's only
+`Authorization` header. Requests for `/agents/` go to the controller; all
+others go to the UI's nginx, which passes `/api/`, `/a2a/` and `/mcp` to the
+controller and, in this mode, strips `X-User-Id` and `X-Agent-Name`.
+
+**What `trusted-proxy` assumes.** kagent reads the JWT's claims *without
+checking its signature* (`proxy_authn.go` in kagent): it relies on the proxy
+having done that. The person is `email`; kagent records the owner as
+`base64("trusted-proxy:" + iss) + "." + base64(email)`, so the same person is
+the same owner whether they signed in to the UI or from Slack. A request
+without exactly one `Authorization` header is refused. `X-User-Id` selects
+nobody. Kubernetes ServiceAccount tokens for the audience
+`kagent-invocation` are a separate path that kagent checks itself with a
+TokenReview, whatever the mode: that is how the trigger bridge and the
+bot's follow-ups of its runs get in. Sessions made in demo mode belong to the
+bare email and cannot be continued; the Slack bot starts a new conversation
+and says so in one line.
+
+**What still gets around it.** Anything that reaches the controller's own
+ports without the proxy can present an unsigned JWT with anyone's email and
+be taken for that person. On this step that is:
+
+- any pod in the cluster, agent sandboxes included, that connects to
+  `kagent-controller.kagent:8083`, or to `:8444`, the TLS listener that kagent
+  1.1.0 always runs and that serves the same API with the same
+  authentication; there is no NetworkPolicy yet;
+- any pod that connects to the UI's nginx (`kagent-ui.kagent:8080`) directly,
+  which passes `/api/`, `/a2a/` and `/mcp` on;
+- anyone with kubectl access to the lab cluster, with
+  `kubectl port-forward svc/kagent-controller` (to either port). Tilt no
+  longer does that in locked mode: its `kagent-api` resource forwards the
+  proxy instead.
+
+So the lock holds against callers outside the cluster that use the
+port-forwards Tilt sets up; inside the cluster it rests on nothing else
+connecting to the controller, which a NetworkPolicy is needed to enforce.
+
+**Check it.** `make smoke-auth` runs, in locked mode, the cases above:
+`X-User-Id` alone and an unsigned JWT are refused on both local ports, Bob
+cannot read Alice's tasks or her hand-off, a webhook run still completes, and
+`hack/demo-identity.sh` still passes. Offboarding is by hand:
+`hack/keycloak.sh --access-ttl 120`, disable `alice` in the Keycloak admin
+console, and within 2 minutes her next Slack message asks her to sign in
+again; her Sessions stay.
 
 ### What identity adds to the picture
 

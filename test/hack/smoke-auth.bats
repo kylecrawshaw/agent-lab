@@ -51,9 +51,14 @@ if [[ "${url}" == *openid-connect/token* ]]; then
   printf '{"access_token":"hdr.%s.sig-%s"}\n' "${payload}" "${user}"
   exit 0
 fi
+echo "${url}" >>"${dir}/curl.urls"
+if [[ "${url}" == *"/webhooks/ask"* ]]; then
+  echo '{"state":"TASK_STATE_COMPLETED","text":"ok"}' >"${out}"
+  printf '%s' "${STUB_WEBHOOK_STATUS:-200}"
+  exit 0
+fi
 headers="$(cat)"
 printf '%s\n--\n' "${headers}" >>"${dir}/curl.headers"
-echo "${url}" >>"${dir}/curl.urls"
 token="$(sed -nE 's/^Authorization: Bearer (.*)$/\1/p' <<<"${headers}")"
 user=""
 if [[ "${token}" =~ \.sig-(alice|bob)$ ]]; then
@@ -68,8 +73,10 @@ if [[ -n "${STUB_SKIP_AUTH:-}" && "${url}" =~ ^https?://[^/]+/(login|assets)/ ]]
   user=skipped
 fi
 if [[ -z "${user}" && -z "${STUB_OPEN:-}" ]]; then
-  [[ -n "${out}" ]] && echo 'Unauthorized' >"${out}"
-  [[ -z "${stream}" ]] && printf 401
+  [[ -n "${stream}" ]] && exit 0
+  [[ -z "${out}" ]] && { echo 'Unauthorized'; exit 22; }  # invoke.sh: --fail-with-body
+  echo 'Unauthorized' >"${out}"
+  printf 401
   exit 0
 fi
 caller="$(sed -nE 's/^X-User-Id: ([^@]*)@.*$/\1/p' <<<"${headers}")"
@@ -92,18 +99,30 @@ fi
 case "${method}" in
   GetTask)
     if [[ "${caller}" == "${owner}" ]]; then
-      jq -n '{jsonrpc: "2.0", id: "1", result: {id: "t-1", contextId: "c-1", status: {state: "TASK_STATE_COMPLETED"}}}'
+      resp="$(jq -n '{jsonrpc: "2.0", id: "1", result: {id: "t-1", contextId: "c-1", status: {state: "TASK_STATE_COMPLETED"}}}')"
     else
-      jq -n '{jsonrpc: "2.0", id: "1", error: {code: -32001, message: "task not found"}}'
-    fi >"${out}"
+      resp="$(jq -n '{jsonrpc: "2.0", id: "1", error: {code: -32001, message: "task not found"}}')"
+    fi
     ;;
   *)
-    jq -n --arg t "answer for ${user:-nobody}" '{jsonrpc: "2.0", id: "1", result: {task: {id: "t-1", contextId: "c-1",
+    answer="answer for ${caller}"
+    if [[ "${text}" == *"salary band"* ]]; then
+      answer="The handbook pages I can read do not list salary bands."
+      [[ "${caller}" == "${STUB_BAND_READER:-alice}" ]] && answer='Senior Engineer: $171,500 to $214,500. Source: compensation-bands.md'
+    fi
+    resp="$(jq -n --arg t "${answer}" '{jsonrpc: "2.0", id: "1", result: {task: {id: "t-1", contextId: "c-1",
       status: {state: "TASK_STATE_COMPLETED"}, artifacts: [{parts: [{text: $t}]}],
-      history: [{parts: [{data: {response: {structuredContent: {session_id: "child-session-1", task_id: "child-task-1"}}}}]}]}}}' >"${out}"
+      history: [{parts: [{data: {response: {structuredContent: {session_id: "child-session-1", task_id: "child-task-1"}}}}]}]}}}')"
     ;;
 esac
-printf 200
+# With -o (smoke-auth.sh) the body goes to the file and the status to
+# stdout; without it (invoke.sh) the body goes to stdout.
+if [[ -n "${out}" ]]; then
+  printf '%s\n' "${resp}" >"${out}"
+  printf 200
+else
+  printf '%s\n' "${resp}"
+fi
 STUB
   chmod +x "${TMP}/bin/curl"
 }
@@ -223,4 +242,43 @@ smoke() {
   smoke SMOKE_QUICK=1 STUB_OWNER=bob
   [ "$status" -ne 0 ]
   [[ "$output" == *"FAIL"*"the hand-off's task belongs to the shared identity"* ]]
+}
+
+locked_env() {
+  sed -i 's/^LAB_IDENTITY=.*/LAB_IDENTITY=locked/' "${TMP}/.env"
+}
+
+@test "smoke-auth.sh in locked mode passes when only checked tokens get through" {
+  locked_env
+  smoke SMOKE_QUICK=1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ok"*"X-User-Id alone is refused on http://localhost:8082"* ]]
+  [[ "$output" == *"ok"*"X-User-Id alone is refused on http://localhost:8083"* ]]
+  [[ "$output" == *"ok"*"an unsigned JWT with alice's claims is refused"* ]]
+  [[ "$output" == *"ok"*"alice can read her own task"* ]]
+  [[ "$output" == *"ok"*"bob cannot read alice's task"* ]]
+  [[ "$output" == *"ok"*"alice can read the hand-off's task: the child Session is hers"* ]]
+  [[ "$output" == *"ok"*"bob cannot read alice's hand-off"* ]]
+  [[ "$output" == *"ok"*"a trigger-bridge webhook run (ask) still completes"* ]]
+  [[ "$output" == *"ok"*"alice and bob still get different answers"* ]]
+  # Locked mode sends no X-User-Id beside a token.
+  # (Each request's headers end with a "--" line.)
+  [ "$(awk '/^--$/ { if (a && u) n++; a = u = 0; next } /^Authorization:/ { a = 1 } /^X-User-Id:/ { u = 1 } END { print n + 0 }' "${TMP}/curl.headers")" -eq 0 ]
+  grep -q '^X-User-Id: alice@example.com$' "${TMP}/curl.headers"  # the X-User-Id-alone cases
+}
+
+@test "smoke-auth.sh in locked mode fails when bob can read alice's task" {
+  locked_env
+  smoke SMOKE_QUICK=1 STUB_OPEN=1 STUB_OWNER=bob
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL"*"X-User-Id alone is refused"* ]]
+  [[ "$output" == *"FAIL"*"an unsigned JWT with alice's claims is refused"* ]]
+}
+
+@test "smoke-auth.sh in locked mode fails when the webhook run fails or bob sees the band" {
+  locked_env
+  smoke SMOKE_QUICK=1 STUB_WEBHOOK_STATUS=401 STUB_BAND_READER=bob
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"FAIL"*"a trigger-bridge webhook run (ask) still completes (HTTP 401"* ]]
+  [[ "$output" == *"FAIL"*"alice and bob still get different answers"* ]]
 }

@@ -312,15 +312,17 @@ func (s slackAPI) React(ctx context.Context, channel, ts, emoji string, add bool
 
 func main() {
 	configPath := flag.String("config", "/etc/slack-bot/slack.yaml", "slack-bot config")
-	configOverlay := flag.String("config-overlay", "", "optional file laid over --config, key by key (the identity overlay sets userIDMode with it)")
+	var overlays []string
+	flag.Func("config-overlay", "optional file laid over --config, key by key; repeat it to lay several in order (the identity overlay sets userIDMode with it, the locked one identity.tokenOnly)", func(v string) error {
+		if v != "" {
+			overlays = append(overlays, v)
+		}
+		return nil
+	})
 	health := flag.String("health", ":8080", "health endpoint address")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel(os.Getenv("LOG_LEVEL"))}))
 
-	var overlays []string
-	if *configOverlay != "" {
-		overlays = append(overlays, *configOverlay)
-	}
 	cfg, err := slackbot.LoadConfig(*configPath, overlays...)
 	if err != nil {
 		log.Error("load config", "error", err)
@@ -368,6 +370,8 @@ func main() {
 			log.Info("runs with no Slack requester use the ServiceAccount token", "file", f)
 		}
 		client.Credentials = brokerCredentials(broker, auth.TeamID, cfg.UserID, cfg.Identity.GatewayURL, service)
+		// Locked mode: kagent knows a person only from their token.
+		client.TokenOnly = cfg.Identity.TokenOnly
 		if cfg.Identity.GatewayURL != "" {
 			log.Info("people's calls go through the proxy", "gateway", cfg.Identity.GatewayURL)
 		}
