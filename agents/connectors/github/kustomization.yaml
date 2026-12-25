@@ -7,5 +7,6 @@ resources:
   - coder.yaml
   - pr-checks.yaml
   - pr-reviewer.yaml
+  - pr-approver.yaml
 components:
   - ../../skills-library

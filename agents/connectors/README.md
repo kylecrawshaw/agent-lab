@@ -11,7 +11,8 @@ stores it as a Secret and applies the folder.
 | [`github/`](github/github.yaml) | `https://api.githubcopilot.com/mcp/readonly` | `release-notes-writer` | Marketing and support: customer-facing release notes from merged PRs | `GITHUB_TOKEN` |
 | [`github/`](github/coder.yaml) | the same, plus `https://api.githubcopilot.com/mcp/` for writes | `coder` | Engineering: a coding agent that opens pull requests | `GITHUB_TOKEN` with write access |
 | [`github/`](github/pr-checks.yaml) | the read-only endpoint | `pr-checks-watcher` | Engineering: reports all checks on a repository's open pull requests, polled by the bridge's `polls:` rule (see [triggers](../../triggers/README.md)) | `GITHUB_TOKEN` with Checks and Commit statuses read |
-| [`github/`](github/pr-reviewer.yaml) | the read-only endpoint, plus `https://api.githubcopilot.com/mcp/` for three comment tools | `pr-reviewer` | Engineering: reviews a pull request and posts PR and inline comments on its own, with no approval step; started by the bridge's `pr-review` GitHub rule | `GITHUB_TOKEN` with Pull requests read/write and Checks read |
+| [`github/`](github/pr-reviewer.yaml) | the read-only endpoint, plus `https://api.githubcopilot.com/mcp/` for comment and label tools | `pr-reviewer` | Engineering: reviews a pull request, comments on it and labels how much human review it needs; never approves; started by the bridge's `pr-review` GitHub rule | `GITHUB_TOKEN` with Pull requests and Issues read/write, Checks read |
+| [`github/`](github/pr-approver.yaml) | `https://api.githubcopilot.com/mcp/`, with its own token | `pr-approver` | Engineering: approves a pull request the reviewer marked `review/auto-approve` after re-checking it; started by the `pr-approve` rule | `GITHUB_APPROVER_TOKEN` (another account), else `GITHUB_TOKEN` |
 
 Each agent also gets the company handbook tools and skills from the Acme
 library, so for example the release notes come out in the brand voice from
@@ -34,6 +35,39 @@ sub-agent, inside the concierge's runtime. `coder` stays a separate agent: the
 concierge starts a Session on it with the kagent API's `invoke_agent` tool, so
 it still runs on the Claude harness with its shell and git, and its Session
 and approval prompts appear under `coder` in the kagent UI.
+
+## Pull request review and approval
+
+`pr-reviewer` and `pr-approver` split the work so that only pull requests that
+touch data or critical paths, or that the agents cannot vouch for, wait for a
+person.
+
+| Label | Meaning |
+|---|---|
+| `review/auto-approve` | Low risk and fully analyzed; the approver may approve it |
+| `review/minimal-human` | Not sensitive, but a person should glance at it |
+| `review/serious-human` | A person must review it carefully |
+| `touches/data`, `touches/critical-path` | Stored data and its shape; auth, secrets, payments, infrastructure, CI, dependencies. Always `serious-human` |
+| `risk/high` | A real bug, security problem or outage risk was found |
+
+- The reviewer reads the diff, the surrounding code, the checks and what was
+  already said, comments, then sets the labels. It posts its assessment first,
+  ending in `<!-- pr-reviewer sha=<head> decision=<decision> -->`.
+- Adding `review/auto-approve` starts the approver. It does not trust the
+  label: it requires the marker for the pull request's current head commit from
+  the trusted reviewer account, re-reads the diff against a floor of data and
+  critical paths, size limits and passing checks, and only then approves,
+  pinned to that commit. Any doubt means no approval.
+- A new push re-runs the reviewer, which clears the old decision first, so an
+  approval never covers code it did not see.
+- A repository can add paths and tighten limits in `.github/review-policy.md`.
+  The agents read it from the default branch, never from the pull request.
+- **Use two accounts.** GitHub rejects approving your own pull request, and the
+  reviewer's token should not be able to approve at all. Put another account's
+  token in `GITHUB_APPROVER_TOKEN`. Also turn on "Dismiss stale approvals" and
+  keep required reviewers on branches that must never be auto-approved.
+- The limits on what the reviewer may do (comment event only, labels only) are
+  in the prompt, because GitHub's tools cannot be narrowed further.
 
 ## The coding agent
 

@@ -99,7 +99,7 @@ polls: []
 # The listener starts once either list has a rule. Setup (App, secret, tunnel,
 # workflow): triggers/github/README.md.
 #
-# Event prompts see .Event .Action .Delivery .Repository .Sender .Rule and
+# Event prompts see .Event .Action .Delivery .Repository .Sender .Label .Rule and
 # .Payload (the whole payload). Actions prompts see .Claims (.Claims.Repository
 # .Claims.Ref .Claims.SHA .Claims.WorkflowRef .Claims.Actor .Claims.RunID...),
 # .RunURL, .Body (the JSON body, decoded), .Raw and .Rule.
@@ -121,18 +121,38 @@ github:
       "{{ .Payload.pull_request.title }}" ({{ .Payload.pull_request.html_url }}).
       Report the state of its checks.
 
-  # Review a pull request when it opens or is marked ready. Not on every push:
-  # each run reads the whole diff. The agent posts its comments itself.
+  # Review a pull request when it opens, is marked ready or gets new commits,
+  # and label how much human review it needs (agents/connectors/github/pr-reviewer.yaml).
+  # Every push is reviewed because an auto-approval only covers the commit it was
+  # made for; the agent skips the work when nothing has changed.
   - name: pr-review
     agent: kagent/pr-reviewer
     match:
       events: [pull_request]
-      actions: [opened, ready_for_review]
+      actions: [opened, ready_for_review, synchronize]
       ignoreBots: true
     prompt: |
       Review pull request #{{ .Payload.number }} in {{ .Repository }}:
       "{{ .Payload.pull_request.title }}" ({{ .Payload.pull_request.html_url }}),
-      opened by {{ .Sender }}.
+      {{ .Action }} by {{ .Sender }}. Head commit {{ .Payload.pull_request.head.sha }}.
+
+  # Approve a pull request when the reviewer labels it review/auto-approve. The
+  # approver re-checks everything itself (agents/connectors/github/pr-approver.yaml).
+  # `kylecrawshaw` is the account whose GITHUB_TOKEN the reviewer posts with: the
+  # approver trusts only a label and an assessment from that login. Change it if
+  # your token belongs to someone else.
+  - name: pr-approve
+    agent: kagent/pr-approver
+    match:
+      events: [pull_request]
+      actions: [labeled]
+      labels: [review/auto-approve]
+    prompt: |
+      Decide whether to approve pull request #{{ .Payload.number }} in {{ .Repository }}:
+      "{{ .Payload.pull_request.title }}" ({{ .Payload.pull_request.html_url }}).
+      Head commit: {{ .Payload.pull_request.head.sha }}.
+      The label {{ .Label }} was applied by {{ .Sender }}.
+      Trusted reviewer account: kylecrawshaw.
 
   #  # Draft release notes when a release is published.
   #  - name: release-notes
