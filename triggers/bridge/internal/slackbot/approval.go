@@ -338,6 +338,9 @@ func (h *Handler) HandleAction(ctx context.Context, a Action) {
 		}
 		return
 	}
+	if !h.requesterReady(ctx, a.Channel, thread, a.User, p.Requester) {
+		return // the buttons stay; the decision is sent once the requester is signed in
+	}
 	verdicts := make([]bool, len(p.ToolIDs))
 	switch a.ActionID {
 	case ActionApprove:

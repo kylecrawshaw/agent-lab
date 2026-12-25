@@ -45,6 +45,11 @@ type fakeSlack struct {
 	groups     map[string][]string
 	views      []slack.ModalViewRequest
 	uploads    []posted // as holds the file name
+
+	// signIns are the ephemeral Block Kit messages (Sign in buttons); as
+	// holds the user who saw it. emails are Slack profile emails by user.
+	signIns []posted
+	emails  map[string]string
 }
 
 func (f *fakeSlack) Reply(_ context.Context, channel, threadTS, text, as string) error {

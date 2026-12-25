@@ -12,8 +12,9 @@
 //
 // With userIDMode: identity (LAB_IDENTITY), for the access broker:
 //
-//	ACCESS_BROKER_URL  the broker's address (overrides identity.brokerURL)
-//	BROKER_BOT_TOKEN   bearer the bot presents to the broker's /v1 API
+//	ACCESS_BROKER_URL       the broker's address (overrides identity.brokerURL)
+//	BROKER_BOT_TOKEN        bearer the bot presents to the broker's /v1 API
+//	SLACK_BOT_EVENTS_TOKEN  optional bearer the broker presents to /identity/events
 //
 // See triggers/slack/README.md for creating the Slack app from its manifest.
 package main
@@ -21,6 +22,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -75,6 +77,27 @@ func (s slackAPI) Ephemeral(ctx context.Context, channel, user, threadTS, text s
 	}
 	_, err := s.api.PostEphemeralContext(ctx, channel, user, opts...)
 	return err
+}
+
+func (s slackAPI) EphemeralBlocks(ctx context.Context, channel, user, threadTS, text string, blocks []slack.Block) error {
+	opts := []slack.MsgOption{slack.MsgOptionText(text, false), slack.MsgOptionBlocks(blocks...)}
+	if threadTS != "" {
+		opts = append(opts, slack.MsgOptionTS(threadTS))
+	}
+	_, err := s.api.PostEphemeralContext(ctx, channel, user, opts...)
+	return err
+}
+
+// UserEmail reads the profile email (needs users:read and users:read.email).
+func (s slackAPI) UserEmail(ctx context.Context, user string) (string, error) {
+	u, err := s.api.GetUserInfoContext(ctx, user)
+	if err != nil {
+		return "", err
+	}
+	if u.Profile.Email == "" {
+		return "", fmt.Errorf("no email on the Slack profile of %s", user)
+	}
+	return u.Profile.Email, nil
 }
 
 func (s slackAPI) UpdateMessage(ctx context.Context, channel, ts, text string, blocks []slack.Block) error {
@@ -263,6 +286,7 @@ func main() {
 	// Unary calls get a timeout; streams follow the run for as long as it
 	// lasts, and pick it up again if the connection drops.
 	client := &a2a.Client{GatewayURL: cfg.GatewayURL, HTTP: &http.Client{Timeout: 15 * time.Minute}, StreamHTTP: &http.Client{}}
+	var people slackbot.Identity
 	// In identity mode every A2A request asks the access broker for the
 	// person's token; runs with no Slack requester keep the shared user.
 	if cfg.UserIDMode == "identity" {
@@ -277,6 +301,7 @@ func main() {
 		}
 		broker := &identity.Client{BaseURL: cfg.Identity.BrokerURL, BotToken: botBearer, HTTP: &http.Client{Timeout: 10 * time.Second}}
 		client.Credentials = brokerCredentials(broker, auth.TeamID, cfg.UserID)
+		people = brokerIdentity{broker: broker, team: auth.TeamID}
 		log.Info("identity mode: people sign in through the access broker", "broker", cfg.Identity.BrokerURL)
 	}
 	h := &slackbot.Handler{
@@ -341,6 +366,7 @@ func main() {
 			defer cancel()
 			return c.Task(ctx, namespace, agent, taskID)
 		},
+		Identity: people,
 	}
 
 	// Pending approvals survive a restart when STATE_DIR is a volume.
@@ -352,6 +378,13 @@ func main() {
 		}
 		h.Waits = store
 		h.RestoreWaits(ctx)
+		// Messages from people who are not signed in yet wait here.
+		held, err := slackbot.OpenHeldStore(dir)
+		if err != nil {
+			log.Error("open state dir", "dir", dir, "error", err)
+			os.Exit(1)
+		}
+		h.Held = held
 	}
 
 	go func() {
@@ -360,6 +393,8 @@ func main() {
 		// The trigger bridge hands over runs it started, so their approvals
 		// and questions reach Slack (see PresentUnowned).
 		mux.HandleFunc("POST /watch", watchHandler(h, strings.TrimSpace(os.Getenv("SLACK_BOT_WATCH_TOKEN"))))
+		// The access broker says when someone has signed in (identity mode).
+		mux.HandleFunc("POST /identity/events", identityEventsHandler(h, strings.TrimSpace(os.Getenv("SLACK_BOT_EVENTS_TOKEN"))))
 		srv := &http.Server{Addr: *health, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("health server", "error", err)
@@ -496,6 +531,56 @@ func watchHandler(h *slackbot.Handler, token string) http.HandlerFunc {
 		}
 		w.WriteHeader(http.StatusAccepted)
 	}
+}
+
+// identityEvents is the part of the handler /identity/events drives.
+type identityEvents interface {
+	IdentityEvent(ctx context.Context, ev slackbot.IdentityEvent)
+}
+
+// identityEventsHandler accepts an event from the access broker, such as
+// {"type":"signed_in","slackTeam":"T..","slackUser":"U..","ref":".."}, and
+// handles it in the background. With a token set, the caller must send it as
+// a bearer token. Events are hints the handler checks with the broker, so
+// the token is optional, as for /watch.
+func identityEventsHandler(h identityEvents, token string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if token != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		var ev slackbot.IdentityEvent
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&ev); err != nil {
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if ev.Type == "" || ev.SlackUser == "" {
+			http.Error(w, "type and slackUser are required", http.StatusBadRequest)
+			return
+		}
+		go h.IdentityEvent(context.WithoutCancel(r.Context()), ev)
+		w.WriteHeader(http.StatusAccepted)
+	}
+}
+
+// brokerIdentity is the access broker for one Slack workspace.
+type brokerIdentity struct {
+	broker *identity.Client
+	team   string
+}
+
+func (b brokerIdentity) Token(ctx context.Context, slackUser string) (identity.Token, error) {
+	return b.broker.Token(ctx, b.team, slackUser)
+}
+
+func (b brokerIdentity) SignInLink(ctx context.Context, slackUser, email, ref string) (string, error) {
+	l, err := b.broker.SignInLink(ctx, identity.LinkRequest{Team: b.team, User: slackUser, Email: email, Ref: ref})
+	return l.URL, err
 }
 
 // toStop reads Slack's agent_session_stopped event.

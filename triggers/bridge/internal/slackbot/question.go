@@ -215,6 +215,10 @@ func (h *Handler) answer(ctx context.Context, channel, messageTS, thread string,
 		h.Log.Error("cannot answer a question", "agent", p.Agent, "error", err)
 		return
 	}
+	// The answer is sent with the requester's own sign-in in identity mode.
+	if !h.requesterReady(ctx, channel, thread, by, p.Requester) {
+		return
+	}
 	cur, err := h.Task(ctx, h.userID(p.Requester), ns, name, p.TaskID)
 	if err != nil {
 		h.Log.Error("read paused task", "agent", p.Agent, "task", p.TaskID, "error", err)

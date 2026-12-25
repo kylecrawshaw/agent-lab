@@ -87,9 +87,9 @@ and kept in a Secret.
 | Secret | Keys | Made by |
 |---|---|---|
 | `keycloak/keycloak-admin` | `username`, `password` (Keycloak's bootstrap admin) | `hack/secrets.sh`, once |
-| `access-broker/access-broker` | `STATE_KEY`, `VAULT_KEY`, `BROKER_BOT_TOKEN` | `hack/secrets.sh`, once |
+| `access-broker/access-broker` | `STATE_KEY`, `VAULT_KEY`, `BROKER_BOT_TOKEN`, `SLACK_BOT_EVENTS_TOKEN` | `hack/secrets.sh`, once |
 | | `OIDC_CLIENT_SECRET` (client `slack-bot`) | `hack/keycloak.sh`, once |
-| `kagent-triggers/slack-bot-broker` | `BROKER_BOT_TOKEN` (a copy) | `hack/secrets.sh` |
+| `kagent-triggers/slack-bot-broker` | `BROKER_BOT_TOKEN`, `SLACK_BOT_EVENTS_TOKEN` (copies) | `hack/secrets.sh` |
 | `kagent/kagent-oidc` | `client-id`, `client-secret`, `cookie-secret` (client `kagent`) | `hack/keycloak.sh`, once |
 
 None of these values is in `.env` or the repository. `make nuke` discards them

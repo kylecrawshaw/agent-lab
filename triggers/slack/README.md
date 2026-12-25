@@ -234,6 +234,51 @@ thread never sits silent:
   `SLACK_APPROVAL_FALLBACK_OWNER`. Set `SLACK_BOT_WATCH_TOKEN` on both to
   require a shared token.
 
+## Sign-in
+
+With `LAB_IDENTITY` set in `.env` (`demo` or `locked`), Tilt deploys the bot
+from [`deploy/identity`](deploy/identity) and every person talks to the agents
+as themselves: the bot asks the access broker (`platform/access-broker`) for
+their company token before each call to kagent. Nobody reaches an agent
+without signing in.
+
+What people see:
+
+- The first time someone asks anything, they get a message only they can see:
+  **Sign in to Acme**, with a button. Their question is not lost: the bot
+  keeps it for 10 minutes (the link's lifetime), at most 5 per person.
+- The button opens the broker, which sends them to Keycloak. After they log in
+  the broker checks that the Keycloak account's email is the one on their
+  Slack profile, and tells the bot (`POST /identity/events` on the bot's port
+  8080). The bot asks the broker to confirm, says "You're signed in as ..."
+  and answers the waiting question in its thread, without retyping. A
+  question that waited longer than 10 minutes is dropped, and they are told to
+  ask again.
+- When a sign-in ends (Keycloak refused the refresh, or they signed out), the
+  next message gets **Your sign-in ended. Sign in again**.
+- If the broker cannot be reached, they get the usual error with Retry, not
+  a sign-in prompt.
+- Approve and Reject on a run are sent with the requester's own sign-in. If
+  it has ended, whoever clicked is told that `<@requester> needs to sign in
+  again before this can be decided`, and the buttons stay.
+
+The bot needs two more scopes for this, `users:read` and `users:read.email`
+(the profile email is how a Slack person is matched to their company
+account). They are in [`manifest.yaml`](manifest.yaml): run `make slack-app`
+again (it pushes the manifest through `hack/slack-manifest.sh`) and
+**reinstall the app** to the workspace when Slack asks, once. Without them the
+bot answers a sign-in with "I couldn't read an email address on your Slack
+profile".
+
+The lab has two test people, `alice` (group `people-ops`) and `bob`
+(`finance`), created in Keycloak by `hack/keycloak.sh` with the emails in
+`LAB_ALICE_EMAIL` and `LAB_BOB_EMAIL` and the password in `LAB_USER_PASSWORD`.
+Each email must be the profile email of a Slack account in the test
+workspace; sign in to Keycloak as the person whose email matches the Slack
+account you are using.
+
+Without `LAB_IDENTITY` none of this is deployed and the bot behaves as above.
+
 ## Configure routing
 
 [`deploy/base/slack.yaml`](deploy/base/slack.yaml) is the whole configuration. Saving it

@@ -5,7 +5,9 @@
 # - identity.yaml joins slack.yaml in the bot's ConfigMap and is laid over it
 #   (userIDMode: identity, identity.brokerURL).
 # - The bot gets the broker's address and BROKER_BOT_TOKEN, its bearer for
-#   the broker's /v1 API, from Secret slack-bot-broker (hack/secrets.sh).
+#   the broker's /v1 API, from Secret slack-bot-broker (hack/secrets.sh), and
+#   SLACK_BOT_EVENTS_TOKEN, the optional bearer the broker presents to the
+#   bot's POST /identity/events, from the same Secret.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -43,3 +45,10 @@ patches:
                       secretKeyRef:
                         name: slack-bot-broker
                         key: BROKER_BOT_TOKEN
+                  # Optional bearer the broker sends to POST /identity/events.
+                  - name: SLACK_BOT_EVENTS_TOKEN
+                    valueFrom:
+                      secretKeyRef:
+                        name: slack-bot-broker
+                        key: SLACK_BOT_EVENTS_TOKEN
+                        optional: true

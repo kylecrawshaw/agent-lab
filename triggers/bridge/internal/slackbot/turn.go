@@ -214,11 +214,19 @@ func (h *Handler) retry(ctx context.Context, a Action) {
 	rv.N++
 	// A new message id, or kagent would treat it as the one already seen.
 	in := Inbound{Channel: a.Channel, User: rv.User, Text: rv.Text, TS: fmt.Sprintf("%s/retry-%d", rv.TS, rv.N), ThreadTS: thread}
-	key := a.Channel + "/" + thread
-	if !h.begin(key, rv.Agent, rv.User, &in, rv.Text) {
+	if !h.gate(ctx, in, thread, heldRecord{Text: rv.Text, Kind: heldRetry, Agent: rv.Agent}, rv) {
 		return
 	}
-	h.turn(ctx, in, thread, rv.Agent, rv.Text, h.thread(key))
+	h.runRetry(ctx, in, thread, rv.Agent, rv.Text)
+}
+
+// runRetry sends a retried message to the agent it went to the first time.
+func (h *Handler) runRetry(ctx context.Context, in Inbound, thread, agent, text string) {
+	key := in.Channel + "/" + thread
+	if !h.begin(key, agent, in.User, &in, text) {
+		return
+	}
+	h.turn(ctx, in, thread, agent, text, h.thread(key))
 	for _, q := range h.end(key) {
 		h.react(ctx, q.in, "hourglass_flowing_sand", false)
 		h.process(ctx, q.in, q.text, h.thread(key))

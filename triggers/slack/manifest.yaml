@@ -45,6 +45,8 @@ oauth_config:
       - files:read          # files people share with a message go to the agent
       - files:write         # very long answers and agents' files, attached in the thread
       - commands            # /agents
+      - users:read          # identity mode (LAB_IDENTITY): read a person's profile ...
+      - users:read.email    # ... and its email, to match their company sign-in
 settings:
   event_subscriptions:
     bot_events:
